@@ -15,6 +15,9 @@ export async function POST(req: Request) {
   const ip = (req.headers.get('x-forwarded-for') ?? 'local').split(',')[0]!.trim()
   const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } })
 
+  // Login por chave só no desenvolvimento local (npm run dev). No link público (Vercel/produção), e-mail e senha apenas.
+  if (process.env.NODE_ENV !== 'development') return fail(404, 'Indisponível.')
+
   const email = process.env.ADMIN_ACCESS_EMAIL?.trim()
   if (!email || (!process.env.ADMIN_ACCESS_TOKEN_HASH && !process.env.ADMIN_ACCESS_TOKEN)) return fail(503, 'Login por chave não configurado neste ambiente.')
   if (tooManyFails(ip)) return fail(429, 'Muitas tentativas. Aguarde 15 minutos.')
