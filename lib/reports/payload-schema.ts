@@ -46,7 +46,20 @@ export const payloadSchema = z
       )
       .max(60),
     topAds: z
-      .array(z.object({ id: z.string().max(40), name: z.string().max(200), campaignId: z.string().max(40), kind, spend: num, result: num, thumbnail: z.string().url().max(2000).nullable() }))
+      .array(
+        z.object({
+          id: z.string().max(40),
+          name: z.string().max(200),
+          campaignId: z.string().max(40),
+          kind,
+          spend: num,
+          result: num,
+          thumbnail: z.string().url().max(2000).nullable(),
+          // Novos em 29/11/2026 (opcionais: relatórios antigos não têm).
+          format: z.enum(['video', 'image', 'carousel']).nullable().optional(),
+          link: z.string().url().max(2000).nullable().optional(),
+        }),
+      )
       .max(5),
     balance: z.object({ kind: z.enum(['pix', 'card', 'unknown']), available: num, debt: num, unbilled: num, daysLeft: num.nullable() }),
     campaigns: z.array(z.record(z.string(), z.unknown())).max(300),

@@ -2,7 +2,7 @@
  * Relatório: períodos, montagem do payload e mensagem do WhatsApp — funções PURAS
  * (rodam no servidor, no navegador e no teste). A consulta à Meta fica em generate.ts.
  */
-import { buildBlocks, KIND_LABEL, type Block, type CampaignResult, type Range, type TopAd } from './blocks'
+import { AD_FORMAT_LABEL, buildBlocks, KIND_LABEL, type Block, type CampaignResult, type Range, type TopAd } from './blocks'
 
 export type { Range } from './blocks'
 
@@ -209,38 +209,77 @@ function blockSections(b: Block, show: Show): string[] {
   return out
 }
 
-/** Pontos fortes e de atenção calculados dos números (no máx. 3 de cada). */
-export function highlights(p: ReportPayload): { strong: string[]; attention: string[] } {
+/** Ponto de atenção: o problema que os números mostram e como resolver. */
+export type Attention = { issue: string; fix: string }
+
+/** Pontos fortes e de atenção (problema + como resolver) calculados dos números (no máx. 3 de cada). */
+export function highlights(p: ReportPayload): { strong: string[]; attention: Attention[] } {
   const strong: string[] = []
-  const attention: string[] = []
+  const attention: Attention[] = []
   for (const b of p.blocks) {
     const name = p.blocks.length > 1 ? ` em ${b.title}` : ''
     const m = b.metrics
     if (b.kind === 'sales' && b.roas != null && b.spend > 0) {
       if (b.roas >= 4) strong.push(`ROAS excelente (${xTxt(b.roas)})${name} — retorno muito acima da média.`)
       else if (b.roas >= 2) strong.push(`ROAS saudável (${xTxt(b.roas)})${name}.`)
-      else if (b.roas < 1) attention.push(`ROAS abaixo de 1x${name} — o investimento ainda supera a receita.`)
+      else if (b.roas < 1)
+        attention.push({
+          issue: `ROAS abaixo de 1x (${xTxt(b.roas)})${name} — o investimento ainda supera o faturamento.`,
+          fix: 'Concentrar a verba nos anúncios e públicos que mais vendem, pausar os que não convertem e revisar oferta, preço e a página de compra.',
+        })
     }
     if (b.deltaResult != null && b.deltaResult >= 15) strong.push(`${b.resultLabel}${name}: +${b.deltaResult}% em relação ao período anterior.`)
-    if (b.deltaResult != null && b.deltaResult <= -15) attention.push(`${b.resultLabel}${name}: -${Math.abs(b.deltaResult)}% em relação ao período anterior.`)
+    if (b.deltaResult != null && b.deltaResult <= -15)
+      attention.push({
+        issue: `${b.resultLabel}${name} caíram ${Math.abs(b.deltaResult)}% em relação ao período anterior.`,
+        fix: 'Subir criativos novos, conferir se houve corte de orçamento ou troca de público e testar uma oferta ou chamada diferente.',
+      })
     if (b.deltaCost != null && b.deltaCost <= -10) strong.push(`${b.costLabel}${name} caiu ${Math.abs(b.deltaCost)}%.`)
-    if (b.deltaCost != null && b.deltaCost >= 20) attention.push(`${b.costLabel}${name} subiu ${b.deltaCost}%.`)
+    if (b.deltaCost != null && b.deltaCost >= 20)
+      attention.push({
+        issue: `${b.costLabel}${name} subiu ${b.deltaCost}%.`,
+        fix: 'Pausar os criativos com pior custo, ampliar ou ajustar o público e evitar mexer no orçamento várias vezes na semana (isso reinicia o aprendizado da Meta).',
+      })
     if (m && m.impressions >= 2000) {
       const ctr = (m.linkClicks / m.impressions) * 100
       if (ctr >= 1.5) strong.push(`CTR de ${pctTxt(ctr)}${name} — os anúncios estão chamando atenção.`)
-      else if (ctr < 0.7 && b.kind !== 'messages' && b.kind !== 'awareness') attention.push(`CTR baixo (${pctTxt(ctr)})${name} — vale testar novos criativos.`)
+      else if (ctr < 0.7 && b.kind !== 'messages' && b.kind !== 'awareness')
+        attention.push({
+          issue: `CTR baixo (${pctTxt(ctr)})${name} — poucas pessoas clicam no anúncio.`,
+          fix: 'Testar criativos novos com gancho forte nos 3 primeiros segundos, oferta clara e chamada direta para a ação; vídeos curtos costumam ter CTR maior.',
+        })
       const freq = m.reach > 0 ? m.impressions / m.reach : 0
-      if (freq > 3.5) attention.push(`Frequência alta (${freq.toLocaleString('pt-BR', { maximumFractionDigits: 1 })})${name} — o público pode estar saturando.`)
+      if (freq > 3.5)
+        attention.push({
+          issue: `Frequência alta (${freq.toLocaleString('pt-BR', { maximumFractionDigits: 1 })})${name} — o mesmo público está vendo o anúncio muitas vezes.`,
+          fix: 'Renovar os criativos e ampliar o público (lookalike ou interesses mais amplos) para diminuir a repetição.',
+        })
     }
     if (m && m.linkClicks >= 50 && m.landingViews > 0) {
       const lp = (m.landingViews / m.linkClicks) * 100
       if (lp >= 60) strong.push(`Boa taxa de carregamento da página (${pctTxt(lp)} dos cliques).`)
-      else if (lp < 40) attention.push(`Só ${pctTxt(lp)} dos cliques carregam a página — conferir a velocidade do site.`)
+      else if (lp < 40)
+        attention.push({
+          issue: `Só ${pctTxt(lp)} dos cliques chegam a carregar a página${name}.`,
+          fix: 'Deixar a página mais rápida no celular (imagens leves, menos scripts) e conferir se o link do anúncio está certo.',
+        })
     }
   }
-  if (p.show.balance && p.balance.kind === 'pix' && p.balance.daysLeft != null && p.balance.daysLeft <= 3) attention.push(`Saldo para ~${p.balance.daysLeft} dia(s) — programar a recarga.`)
-  if (p.show.balance && p.balance.debt > 0) attention.push(`Conta com pagamento pendente (${money(p.balance.debt)}).`)
-  return { strong: Array.from(new Set(strong)).slice(0, 3), attention: Array.from(new Set(attention)).slice(0, 3) }
+  if (p.show.balance && p.balance.kind === 'pix' && p.balance.daysLeft != null && p.balance.daysLeft <= 3)
+    attention.push({
+      issue: `Saldo para só ~${p.balance.daysLeft} dia(s) de anúncios.`,
+      fix: 'Programar uma recarga Pix antes de o saldo acabar para os anúncios não pararem.',
+    })
+  if (p.show.balance && p.balance.debt > 0)
+    attention.push({
+      issue: `Conta com pagamento pendente (${money(p.balance.debt)}).`,
+      fix: 'Regularizar o pagamento no Gerenciador de Anúncios (Cobrança) — com pendência a Meta pode pausar os anúncios.',
+    })
+  const seen = new Set<string>()
+  return {
+    strong: Array.from(new Set(strong)).slice(0, 3),
+    attention: attention.filter((a) => (seen.has(a.issue) ? false : (seen.add(a.issue), true))).slice(0, 3),
+  }
 }
 
 /** Mensagem do WhatsApp (negrito com *…*), uma seção completa por objetivo. */
@@ -266,7 +305,10 @@ export function reportMessage(p: ReportPayload): string {
 
   if (p.show.topCreatives && p.topAds[0] && p.topAds[0].result > 0) {
     const a = p.topAds[0]
-    lines.push('', `🏆 *Melhor anúncio:* ${a.name} (${int(a.result)} ${KIND_LABEL[a.kind].result.toLowerCase()})`)
+    const fmt = a.format ? AD_FORMAT_LABEL[a.format] : null
+    lines.push('', `🏆 *Melhor anúncio:* ${a.name}`)
+    lines.push(`${fmt ? `${fmt.emoji} ${fmt.long} · ` : ''}${int(a.result)} ${KIND_LABEL[a.kind].result.toLowerCase()}`)
+    if (a.link) lines.push(`👉 Ver o anúncio: ${a.link}`)
   }
   if (p.show.balance && p.balance.debt <= 0) {
     if (p.balance.kind === 'pix') lines.push('', `🏦 *Saldo (Pix):* ${money(p.balance.available)}${p.balance.daysLeft != null ? ` · dura ~${p.balance.daysLeft} dias` : ''}`)
@@ -274,7 +316,10 @@ export function reportMessage(p: ReportPayload): string {
   }
   const h = highlights(p)
   if (h.strong.length) lines.push('', '✅ *Pontos fortes:*', ...h.strong.map((s) => `• ${s}`))
-  if (h.attention.length) lines.push('', '⚠️ *Pontos de atenção:*', ...h.attention.map((s) => `• ${s}`))
+  if (h.attention.length) {
+    lines.push('', '⚠️ *Pontos de atenção:*')
+    h.attention.forEach((a, i) => lines.push(...(i ? [''] : []), `• ${a.issue}`, `   👉 *Como resolver:* ${a.fix}`))
+  }
   return lines.join('\n').slice(0, 3900)
 }
 

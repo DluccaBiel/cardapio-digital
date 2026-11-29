@@ -43,7 +43,7 @@ import {
 } from '@/app/a/[ws]/relatorios/actions'
 import { whatsappConnectAction, whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
 import type { WhatsappSession } from '@/lib/db/disparos'
-import { KIND_LABEL } from '@/lib/reports/blocks'
+import { AD_FORMAT_LABEL, KIND_LABEL } from '@/lib/reports/blocks'
 import { composeReport, headline, int, money, PERIOD_KEYS, PERIOD_LABEL, reportMessage, type PeriodKey, type ReportPayload, type ReportSource, type Show } from '@/lib/reports/format'
 import type { GroupView, HistoryRow, ReportsData, ScheduleView, SettingsView, TargetView } from '@/lib/reports/views'
 import { FieldLabel, Toast, Toggle, cn } from '@/components/hub/ui'
@@ -1088,22 +1088,45 @@ function ReportCardPreview({ p }: { p: ReportPayload }) {
       {p.show.byObjective && blocks.length === 0 && <p className="mt-3 text-[12px] text-[#8E8A86]">Sem campanhas com investimento no período.</p>}
       {ads.length > 0 && (
         <div className="mt-2">
-          <p className="mb-1 text-[10px] text-[#8E8A86]">Melhores anúncios</p>
+          <p className="mb-1 text-[10px] text-[#8E8A86]">Criativos que mais performaram</p>
           <div className="grid grid-cols-3 gap-2">
-            {ads.map((a, i) => (
-              <div key={a.id} className="flex items-center gap-1.5 rounded-[5px] border border-[#2A2A2E] bg-[#151517] p-1.5">
-                {a.thumbnail ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.thumbnail} alt="" className="h-8 w-8 rounded object-cover" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="flex h-8 w-8 items-center justify-center rounded bg-[#2A2A2E] text-[10px] text-[#8E8A86]">{i + 1}º</span>
-                )}
-                <div className="min-w-0">
-                  <p className="text-[12px] font-bold text-[#F7F5F1]">{int(a.result)}</p>
-                  <p className="truncate text-[9px] text-[#8E8A86]">{a.name}</p>
+            {ads.map((a, i) => {
+              const fmt = a.format ? AD_FORMAT_LABEL[a.format] : null
+              return (
+                <div key={a.id} className={cn('overflow-hidden rounded-[5px] border bg-[#151517]', i === 0 ? 'border-[#D7141F]' : 'border-[#2A2A2E]')}>
+                  <div className="relative aspect-square w-full bg-[#2A2A2E]">
+                    {a.thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={a.thumbnail} alt={`Criativo ${a.name}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-[14px] text-[#8E8A86]">{i + 1}º</span>
+                    )}
+                    {a.format === 'video' && a.thumbnail && (
+                      <span className="absolute left-1/2 top-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/70">
+                        <Play size={13} className="ml-0.5 fill-white text-white" />
+                      </span>
+                    )}
+                    {fmt && (
+                      <span className={cn('absolute left-1 top-1 rounded px-1 font-mono text-[7px] font-bold tracking-wider text-white', a.format === 'video' ? 'bg-[#D7141F]' : 'bg-black/75')}>
+                        {fmt.short}
+                      </span>
+                    )}
+                    <span className="absolute right-1 top-1 rounded bg-black/75 px-1 font-mono text-[7px] font-bold text-white">{i + 1}º</span>
+                  </div>
+                  <div className="px-1.5 py-1">
+                    <p className="text-[12px] font-bold leading-tight text-[#F7F5F1]">{int(a.result)}</p>
+                    <p className="truncate text-[9px] text-[#8E8A86]" title={a.name}>
+                      {a.name}
+                    </p>
+                    {a.link && (
+                      <a href={a.link} target="_blank" rel="noreferrer noopener" className="text-[9px] font-semibold text-[#F0333D] underline underline-offset-2 hover:text-white">
+                        Ver anúncio
+                      </a>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}

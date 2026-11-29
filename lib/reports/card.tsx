@@ -1,10 +1,10 @@
 /**
  * Card do relatório em PNG (1080×1350, 4:5) — SOMENTE servidor (next/og).
- * Mesmos números da mensagem; miniaturas dos anúncios embutidas como data URL
+ * Mesmos números da mensagem; imagens reais dos criativos (selo vídeo/estático) embutidas como data URL
  * (baixadas antes, com timeout — se falhar, o card sai sem a imagem).
  */
 import { ImageResponse } from 'next/og'
-import { KIND_LABEL } from './blocks'
+import { AD_FORMAT_LABEL, KIND_LABEL } from './blocks'
 import { int, money, type ReportPayload } from './format'
 
 const RED = '#D7141F'
@@ -44,6 +44,8 @@ export async function renderReportCard(p: ReportPayload): Promise<ImageResponse>
   const blocks = p.show.byObjective ? p.blocks.slice(0, 4) : []
   const ads = p.show.topCreatives ? p.topAds.slice(0, 3) : []
   const thumbs = await Promise.all(ads.map((a) => inlineImage(a.thumbnail)))
+  // Altura da imagem do criativo: menor quando há 3–4 blocos de objetivo (o card tem altura fixa).
+  const imgH = blocks.length > 2 ? 200 : 290
 
   return new ImageResponse(
     (
@@ -112,23 +114,74 @@ export async function renderReportCard(p: ReportPayload): Promise<ImageResponse>
 
         {ads.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', marginTop: 20, flexShrink: 0 }}>
-            <div style={{ display: 'flex', fontSize: 24, color: '#8E8A86', marginBottom: 14 }}>Melhores anúncios</div>
+            <div style={{ display: 'flex', fontSize: 24, color: '#8E8A86', marginBottom: 14 }}>Criativos que mais performaram</div>
             <div style={{ display: 'flex', gap: 24 }}>
-              {ads.map((a, i) => (
-                <div key={a.id} style={{ display: 'flex', alignItems: 'center', width: 301, background: '#151517', border: '2px solid #2A2A2E', borderRadius: 14, padding: 12 }}>
-                  {thumbs[i] ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumbs[i]!} width={64} height={64} style={{ borderRadius: 10, objectFit: 'cover' }} alt="" />
-                  ) : (
-                    <div style={{ display: 'flex', width: 64, height: 64, borderRadius: 10, background: '#2A2A2E', alignItems: 'center', justifyContent: 'center', fontSize: 34, color: '#8E8A86' }}>{`${i + 1}º`}</div>
-                  )}
-                  <div style={{ display: 'flex', flexDirection: 'column', marginLeft: 14, width: 175 }}>
-                    <div style={{ display: 'flex', fontSize: 30, fontWeight: 800 }}>{int(a.result)}</div>
-                    <div style={{ display: 'flex', fontSize: 18, color: '#8E8A86' }}>{KIND_LABEL[a.kind].result.toLowerCase()}</div>
-                    <div style={{ display: 'flex', fontSize: 18, color: '#CFCBC4' }}>{a.name.slice(0, 18)}</div>
+              {ads.map((a, i) => {
+                const fmt = a.format ? AD_FORMAT_LABEL[a.format] : null
+                return (
+                  <div
+                    key={a.id}
+                    style={{ display: 'flex', flexDirection: 'column', width: 301, background: '#151517', border: `2px solid ${i === 0 ? RED : '#2A2A2E'}`, borderRadius: 14, overflow: 'hidden' }}
+                  >
+                    {/* Imagem real do criativo (quadro do vídeo, se for vídeo) */}
+                    <div style={{ display: 'flex', position: 'relative', width: 297, height: imgH, background: '#2A2A2E', alignItems: 'center', justifyContent: 'center' }}>
+                      {thumbs[i] ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={thumbs[i]!} width={297} height={imgH} style={{ objectFit: 'cover' }} alt="" />
+                      ) : (
+                        <div style={{ display: 'flex', fontSize: 52, color: '#8E8A86' }}>{`${i + 1}º`}</div>
+                      )}
+                      {a.format === 'video' && thumbs[i] && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            display: 'flex',
+                            top: Math.round(imgH / 2) - 38,
+                            left: 110,
+                            width: 76,
+                            height: 76,
+                            borderRadius: 38,
+                            background: 'rgba(11,11,12,0.72)',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <div style={{ display: 'flex', width: 0, height: 0, borderTop: '17px solid transparent', borderBottom: '17px solid transparent', borderLeft: '28px solid #FFFFFF', marginLeft: 8 }} />
+                        </div>
+                      )}
+                      {fmt && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            display: 'flex',
+                            top: 12,
+                            left: 12,
+                            padding: '4px 12px',
+                            borderRadius: 8,
+                            background: a.format === 'video' ? RED : 'rgba(11,11,12,0.82)',
+                            color: '#FFFFFF',
+                            fontSize: 18,
+                            fontWeight: 800,
+                            letterSpacing: 2,
+                          }}
+                        >
+                          {fmt.short}
+                        </div>
+                      )}
+                      <div style={{ position: 'absolute', display: 'flex', top: 12, right: 12, padding: '4px 10px', borderRadius: 8, background: 'rgba(11,11,12,0.82)', color: '#F7F5F1', fontSize: 18, fontWeight: 800 }}>
+                        {`${i + 1}º`}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', padding: '10px 14px 12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'baseline' }}>
+                        <div style={{ display: 'flex', fontSize: 30, fontWeight: 800 }}>{int(a.result)}</div>
+                        <div style={{ display: 'flex', fontSize: 18, color: '#8E8A86', marginLeft: 8 }}>{KIND_LABEL[a.kind].result.toLowerCase()}</div>
+                      </div>
+                      <div style={{ display: 'flex', fontSize: 18, color: '#CFCBC4' }}>{a.name.slice(0, 26)}</div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
