@@ -91,6 +91,13 @@ describe('cliente Evolution API', () => {
     expect(calls[0]!.body).toMatchObject({ number: '120363000000000001@g.us', mediatype: 'image', mimetype: 'image/png', media: 'PNG64', caption: 'Relatório' })
   })
 
+  it('demora vira aviso de tempo (não "fora do ar")', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw Object.assign(new Error('timeout'), { name: 'TimeoutError' })
+    }))
+    await expect(evo.fetchGroups('i')).rejects.toThrow(/demorou demais/)
+  })
+
   it('chave recusada vira mensagem clara', async () => {
     mockFetch({ '/instance/connectionState/i': { status: 401, json: { message: 'Unauthorized' } } })
     await expect(evo.connectionState('i')).rejects.toThrow(/Chave do servidor do WhatsApp recusada/)

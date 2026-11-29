@@ -46,6 +46,9 @@ type Props = {
   apiError: string | null
   onSession: (session: WhatsappSession | null, online: boolean) => void
   waiting: boolean
+  /** Segundos desde o clique em Sincronizar e estimativa (duração da última leitura). */
+  syncElapsed: number
+  syncEstimate: number
   onRequestGroups: () => void
   canWrite: boolean
   flash: (t: string) => void
@@ -60,6 +63,28 @@ function Chip({ ok, warn, children }: { ok?: boolean; warn?: boolean; children: 
       <span className={cn('h-1.5 w-1.5 rounded-full', dot)} />
       {children}
     </span>
+  )
+}
+
+/** Linha "carregando" com o tempo real correndo, a estimativa (duração da última leitura) e uma barra. */
+export function SyncProgress({ elapsed, estimate, label = 'Lendo os grupos do WhatsApp' }: { elapsed: number; estimate: number; label?: string }) {
+  const over = elapsed > estimate
+  const pct = over ? 96 : Math.min(95, Math.max(3, Math.round((elapsed / Math.max(1, estimate)) * 100)))
+  const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`)
+  return (
+    <div className="mt-3 rounded-[5px] border border-[#F59E0B]/30 bg-[#F59E0B]/[0.06] px-3 py-2" role="status" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#FBBF24]">
+          <Loader2 size={13} className="animate-spin" /> {label}…
+        </span>
+        <span className="font-mono text-[12px] text-[#ECE9E3]">
+          {fmt(elapsed)} <span className="text-[#8E8A86]">{over ? '· quase lá' : `de ~${fmt(estimate)}`}</span>
+        </span>
+      </div>
+      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#1C1C1F]">
+        <div className={cn('h-full rounded-full bg-[#F59E0B] transition-[width] duration-500', over && 'animate-pulse')} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
   )
 }
 
@@ -262,13 +287,14 @@ export function ConnectionsTab(props: Props) {
         <StepTitle n={2} title="Sincronizar os grupos" done={groups.length > 0} />
         <div className="flex flex-wrap items-center gap-3">
           <Chip ok={groups.length > 0} warn={props.waiting}>
-            {props.waiting ? 'Lendo grupos…' : `${groups.length} grupo(s) lido(s)`}
+            {props.waiting ? `Lendo grupos… ${props.syncElapsed} s` : `${groups.length} grupo(s) lido(s)`}
           </Chip>
           <button type="button" className={BTN_PRIMARY} disabled={!canWrite || !linked || props.waiting} onClick={props.onRequestGroups}>
             {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Sincronizar grupos
           </button>
           {!linked && <span className="text-[12px] text-[#85817C]">Disponível depois de conectar o WhatsApp.</span>}
         </div>
+        {props.waiting && <SyncProgress elapsed={props.syncElapsed} estimate={props.syncEstimate} />}
       </section>
 
       {/* 3. Vincular */}

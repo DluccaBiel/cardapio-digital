@@ -61,3 +61,6 @@ backups/
 
 # Scripts locais descartáveis (podem conter chaves reais) — nunca commitar
 .local-scripts/
+
+# Evolution API local (teste)
+infra/evolution-local/tunel.log
