@@ -7,6 +7,7 @@
  * dias, limite diário, "digitando…", pausa após 5 falhas seguidas.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { DISPAROS_ENABLED } from '../features'
 import { renderReportCard } from '../reports/card'
 import type { ReportPayload } from '../reports/format'
 import { runSchedule } from '../reports/run-schedule'
@@ -229,11 +230,13 @@ export async function whatsappTick(db: SupabaseClient, ws: string, deadline: num
       if (Date.now() + ms + 10_000 > deadline) break
       await sleep(ms)
     }
-    // Alterna relatórios e disparos para nenhum dos dois ficar parado.
-    const first = turn % 2 === 0 ? sendNextReport : sendNextBroadcast
-    const second = turn % 2 === 0 ? sendNextBroadcast : sendNextReport
+    // Alterna relatórios e disparos para nenhum dos dois ficar parado (disparos só com o menu ativo).
+    const did = !DISPAROS_ENABLED
+      ? await sendNextReport(db, ws, name)
+      : turn % 2 === 0
+        ? (await sendNextReport(db, ws, name)) || (await sendNextBroadcast(db, ws, name))
+        : (await sendNextBroadcast(db, ws, name)) || (await sendNextReport(db, ws, name))
     turn += 1
-    const did = (await first(db, ws, name)) || (await second(db, ws, name))
     if (!did) break
     out.sent += 1
   }

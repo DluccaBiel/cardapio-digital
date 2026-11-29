@@ -179,6 +179,7 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - **Gerar QR code** cria a instância (`undercut-<ws>`) e mostra o QR na hora; status é consultado AGORA (sem resposta → "Sem resposta", nunca "conectado" do banco); grupos só ao clicar em **Sincronizar grupos**.
 - Envio: `lib/whatsapp/dispatch.ts` (agendamentos + fila de relatórios + disparos, reservas atômicas, ≥ 20 s entre mensagens). Roda com a tela aberta (a cada 30 s) e por `/api/cron/whatsapp` (agendador externo a cada 1 min com `Authorization: Bearer $CRON_SECRET` — Vercel Hobby só tem cron diário; NÃO pôr cron por minuto no `vercel.json`, o deploy falha). Webhook: `/api/whatsapp/webhook?token=` (QR, conexão, opt-out "SAIR").
 - Sem migration: `worker_seen_at` = "última verificação real no servidor do WhatsApp". SDR WhatsApp ainda usa o robô.
+- **Menu Disparos desativado (29/11/2026)**: `DISPAROS_ENABLED = false` em `lib/features.ts` — some do menu, `/disparos` redireciona para Relatórios, SDR não oferece "enviar para Disparos" e o ciclo não envia campanhas. A conexão do WhatsApp fica só em **Relatórios → Conexões**. Religar = trocar para `true`.
 
 ## 🗺️ Roadmap
 

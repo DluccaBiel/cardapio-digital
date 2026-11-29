@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { brand } from '@undercut/brand'
+import { DISPAROS_ENABLED } from '@/lib/features'
 import {
   CalendarDays,
   ChevronLeft,
@@ -26,7 +27,7 @@ const items = [
   { key: 'relatorios', label: 'Relatórios', icon: FileText },
   { key: 'clientes-prospecao', label: 'Prospecção', icon: Target },
   { key: 'sdr', label: 'SDR', icon: UserCheck },
-  { key: 'disparos', label: 'Disparos', icon: Send },
+  ...(DISPAROS_ENABLED ? [{ key: 'disparos', label: 'Disparos', icon: Send }] : []),
   { key: 'extensoes', label: 'Extensões', icon: Puzzle },
 ]
 
