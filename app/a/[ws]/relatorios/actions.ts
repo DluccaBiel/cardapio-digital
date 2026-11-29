@@ -8,7 +8,10 @@ import { nextRunAt, PERIOD_KEYS, type ReportPayload, type ReportSource } from '.
 import { buildSource, loadAccounts, pool, queueReports, tokenResolver, type QueueItem } from '../../../../lib/reports/generate'
 import { payloadSchema } from '../../../../lib/reports/payload-schema'
 import type { GroupView, HistoryRow, ScheduleView, TargetView } from '../../../../lib/reports/views'
+import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { createServerClient } from '../../../../lib/supabaseServer'
+import { whatsappTick } from '../../../../lib/whatsapp/dispatch'
+import { syncGroups } from '../../../../lib/whatsapp/session'
 
 type Fail = { ok: false; error: string }
 const WRITERS = ['owner', 'coordenador', 'editor']
@@ -119,7 +122,7 @@ export async function saveTargetAction(ws: string, input: unknown): Promise<{ ok
 }
 
 // ---------------------------------------------------------------------------
-// Grupos do WhatsApp (o robô lista; o painel pede atualização)
+// Grupos do WhatsApp (lidos só quando o usuário clica em Sincronizar)
 // ---------------------------------------------------------------------------
 export async function groupsAction(ws: string): Promise<{ ok: true; groups: GroupView[]; syncedAt: string | null; requestedAt: string | null } | Fail> {
   const c = await ctx(ws)
@@ -131,13 +134,29 @@ export async function groupsAction(ws: string): Promise<{ ok: true; groups: Grou
   return { ok: true, groups: (groups ?? []) as GroupView[], syncedAt: s?.groups_synced_at ?? null, requestedAt: s?.groups_sync_requested_at ?? null }
 }
 
-export async function requestGroupsSyncAction(ws: string): Promise<{ ok: true } | Fail> {
+/** Lê agora os grupos do número conectado (servidor do WhatsApp) e devolve a lista atualizada. */
+export async function requestGroupsSyncAction(ws: string): Promise<{ ok: true; groups: GroupView[]; syncedAt: string } | Fail> {
   const c = await ctx(ws, true)
   if ('error' in c) return fail(c.error!)
-  const { data, error } = await c.db.from('whatsapp_sessions').update({ groups_sync_requested_at: new Date().toISOString() }).eq('workspace_id', c.workspace.id).select('workspace_id')
-  if (error) return fail('Sem permissão para pedir a lista de grupos.')
-  if (!data?.length) return fail('Conecte o WhatsApp primeiro.')
-  return { ok: true }
+  try {
+    const { syncedAt } = await syncGroups(createAdminClient(), c.workspace.id)
+    const { data: groups } = await c.db.from('whatsapp_groups').select('jid, name, participants').eq('workspace_id', c.workspace.id).order('name').limit(1000)
+    return { ok: true, groups: (groups ?? []) as GroupView[], syncedAt }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Não consegui ler os grupos.')
+  }
+}
+
+/** Ciclo de envio enquanto a tela está aberta (o cron externo cobre quando ela está fechada). */
+export async function whatsappTickAction(ws: string): Promise<{ ok: true; sent: number; connected: boolean } | Fail> {
+  const c = await ctx(ws, true)
+  if ('error' in c) return fail(c.error!)
+  try {
+    const r = await whatsappTick(createAdminClient(), c.workspace.id, Date.now() + 25_000)
+    return { ok: true, sent: r.sent, connected: r.connected }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Falha no envio.')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -195,7 +214,7 @@ export async function markSentAction(ws: string, id: string): Promise<{ ok: true
     .eq('id', id)
     .in('status', ['rascunho', 'falhou', 'cancelado'])
     .select('id')
-  if (error || !data?.length) return fail('Não deu para marcar (o relatório pode estar na fila do robô).')
+  if (error || !data?.length) return fail('Não deu para marcar (o relatório pode estar na fila de envio).')
   await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'reports.marked_sent', entityType: 'report', entityId: id })
   return { ok: true }
 }
@@ -206,7 +225,7 @@ const queueSchema = z.object({
   intervalMax: z.number().int().min(20).max(3600),
 })
 
-/** Coloca relatórios na fila do robô: vão para o grupo de cada cliente, um por vez, com intervalo aleatório. */
+/** Coloca relatórios na fila: vão para o grupo de cada cliente, um por vez, com intervalo aleatório. O primeiro sai na hora. */
 export async function queueSendAction(ws: string, input: unknown): Promise<{ ok: true; queued: number; firstAt: string; lastAt: string; skipped: string[] } | Fail> {
   const c = await ctx(ws, true)
   if ('error' in c) return fail(c.error!)
@@ -228,6 +247,7 @@ export async function queueSendAction(ws: string, input: unknown): Promise<{ ok:
   try {
     const { times } = await queueReports(c.db, c.workspace.id, items, { intervalMin: p.data.intervalMin, intervalMax: p.data.intervalMax, userId: c.userId })
     await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'reports.queued', entityType: 'workspace', entityId: c.workspace.id, metadata: { count: items.length } })
+    await whatsappTick(createAdminClient(), c.workspace.id, Date.now() + 25_000).catch(() => undefined)
     return { ok: true, queued: items.length, firstAt: times[0]!, lastAt: times[times.length - 1]!, skipped }
   } catch (e) {
     return fail(e instanceof Error ? e.message : 'Falha ao enfileirar.')

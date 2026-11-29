@@ -14,12 +14,14 @@ export default function Login() {
 
   const supabase = createClient()
 
-  // Acesso por chave fica escondido: abre com /login?adm=1 ou clicando 5x na versão.
+  // Padrão: e-mail e senha (inclusive no npm run dev). O acesso por chave fica só em desenvolvimento
+  // e escondido: abre com /login?adm=1 ou clicando 5x na versão. No link público não existe.
+  const isDev = process.env.NODE_ENV === 'development'
   const [taps, setTaps] = useState(0)
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('adm') === '1') setMode('chave')
-  }, [])
-  useEffect(() => { if (taps >= 5) { setMode('chave'); setTaps(0) } }, [taps])
+    if (isDev && new URLSearchParams(window.location.search).get('adm') === '1') setMode('chave')
+  }, [isDev])
+  useEffect(() => { if (isDev && taps >= 5) { setMode('chave'); setTaps(0) } }, [taps, isDev])
 
   async function handleToken(e: React.FormEvent) {
     e.preventDefault()

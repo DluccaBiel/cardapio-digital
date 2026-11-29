@@ -4,15 +4,15 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { audit } from '../../../../lib/audit'
 import { parseManualContacts } from '../../../../lib/phone'
-import { ensureWorkerRunning, launchMessage, WORKER_TTL_MS as _TTL } from '../../../../lib/worker-launcher'
-import { SESSION_FIELDS, type ProspectLead, type WhatsappSession } from '../../../../lib/db/disparos'
+import { type ProspectLead, type WhatsappSession } from '../../../../lib/db/disparos'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
+import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { createServerClient } from '../../../../lib/supabaseServer'
+import { whatsappTick } from '../../../../lib/whatsapp/dispatch'
+import { disconnect, refreshStatus, startConnect } from '../../../../lib/whatsapp/session'
 
 type Fail = { ok: false; error: string }
 const MANAGERS = ['owner', 'coordenador']
-/** Robô considerado online se bateu ponto nos últimos 30 s. */
-const WORKER_TTL_MS = _TTL
 
 async function ctx(ws: string) {
   const workspace = await getWorkspaceBySlug(ws)
@@ -28,27 +28,30 @@ async function ctx(ws: string) {
 // Conexão WhatsApp
 // ---------------------------------------------------------------------------
 
-export type WhatsappStatusView = { session: WhatsappSession | null; workerOnline: boolean }
+/**
+ * Status real do WhatsApp, consultado AGORA no servidor do WhatsApp (Evolution API).
+ * `workerOnline` = servidor do WhatsApp respondendo (o nome do campo ficou pela compatibilidade das telas).
+ */
+export type WhatsappStatusView = { session: WhatsappSession | null; workerOnline: boolean; configured: boolean; apiError: string | null }
 
 export async function whatsappStatusAction(ws: string): Promise<({ ok: true } & WhatsappStatusView) | Fail> {
   const c = await ctx(ws)
   if ('error' in c) return { ok: false, error: c.error! }
-  const { data, error } = await c.db.from('whatsapp_sessions').select(SESSION_FIELDS).eq('workspace_id', c.workspace.id).maybeSingle()
-  if (error) return { ok: false, error: 'Tabelas de disparo ausentes — aplique a migration 20261118120000_whatsapp_disparos.sql.' }
-  const session = (data as WhatsappSession | null) ?? null
-  const seen = session?.worker_seen_at ? Date.parse(session.worker_seen_at) : 0
-  return { ok: true, session, workerOnline: Date.now() - seen < WORKER_TTL_MS }
+  const live = await refreshStatus(createAdminClient(), c.workspace.id)
+  return { ok: true, session: live.session, workerOnline: live.apiOnline, configured: live.configured, apiError: live.error }
 }
 
-export async function whatsappConnectAction(ws: string, connect: boolean): Promise<{ ok: true } | Fail> {
+/** connect=true: gera o QR na hora (ou confirma que já está conectado). connect=false: desvincula. */
+export async function whatsappConnectAction(ws: string, connect: boolean): Promise<({ ok: true } & WhatsappStatusView) | Fail> {
   const c = await ctx(ws)
   if ('error' in c) return { ok: false, error: c.error! }
-  const desired = connect ? 'connected' : 'disconnected'
-  await c.db.from('whatsapp_sessions').upsert({ workspace_id: c.workspace.id, desired_state: desired }, { onConflict: 'workspace_id', ignoreDuplicates: true })
-  const { error } = await c.db.from('whatsapp_sessions').update({ desired_state: desired }).eq('workspace_id', c.workspace.id)
-  if (error) return { ok: false, error: 'Não consegui salvar o pedido de conexão.' }
-  await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: connect ? 'whatsapp.connect_requested' : 'whatsapp.disconnect_requested', entityType: 'whatsapp_session', entityId: c.workspace.id })
-  return { ok: true }
+  try {
+    const live = connect ? await startConnect(createAdminClient(), c.workspace.id) : await disconnect(createAdminClient(), c.workspace.id)
+    await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: connect ? 'whatsapp.connect_requested' : 'whatsapp.disconnect_requested', entityType: 'whatsapp_session', entityId: c.workspace.id })
+    return { ok: true, session: live.session, workerOnline: live.apiOnline, configured: live.configured, apiError: live.error }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não consegui falar com o servidor do WhatsApp.' }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -222,9 +225,9 @@ export async function triggerCampaignNowAction(ws: string, id: string): Promise<
     .eq('id', id)
   if (error) return { ok: false, error: 'Não consegui iniciar o disparo.' }
 
-  await c.db.from('whatsapp_sessions').upsert({ workspace_id: c.workspace.id, desired_state: 'connected' }, { onConflict: 'workspace_id', ignoreDuplicates: true })
-  await ensureWorkerRunning(c.db, c.workspace.id, 3_000).catch(() => undefined)
   await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'broadcast_campaign.start_now', entityType: 'broadcast_campaign', entityId: id })
+  // Primeira mensagem sai agora (se estiver dentro da janela e o WhatsApp conectado).
+  await whatsappTick(createAdminClient(), c.workspace.id, Date.now() + 25_000).catch(() => undefined)
   revalidatePath(`/a/${ws}/disparos`)
   return { ok: true }
 }
@@ -233,15 +236,6 @@ export async function triggerCampaignNowAction(ws: string, id: string): Promise<
 export async function triggerDisparosAction(ws: string): Promise<{ ok: true; message: string } | Fail> {
   const c = await ctx(ws)
   if ('error' in c) return { ok: false, error: c.error! }
-
-  // Garante que o WhatsApp está com pedido de conexão
-  await c.db
-    .from('whatsapp_sessions')
-    .upsert({ workspace_id: c.workspace.id, desired_state: 'connected' }, { onConflict: 'workspace_id' })
-  await c.db
-    .from('whatsapp_sessions')
-    .update({ desired_state: 'connected' })
-    .eq('workspace_id', c.workspace.id)
 
   const { data: campaigns } = await c.db
     .from('broadcast_campaigns')
@@ -254,12 +248,10 @@ export async function triggerDisparosAction(ws: string): Promise<{ ok: true; mes
     return { ok: false, error: 'Nenhum disparo agendado. Monte o público e agende a mensagem abaixo para disparar.' }
   }
 
-  // Liga o robô sozinho se estiver desligado (servidor 24 h ou processo local).
-  const launch = await ensureWorkerRunning(c.db, c.workspace.id)
-
   const active = campaigns.find((x) => x.status === 'enviando')
   if (active) {
-    return { ok: true, message: `O robô já está disparando a campanha "${active.name}". ${launch.state === 'online' ? '' : launchMessage(launch)}`.trim() }
+    await whatsappTick(createAdminClient(), c.workspace.id, Date.now() + 25_000).catch(() => undefined)
+    return { ok: true, message: `A campanha "${active.name}" já está enviando.` }
   }
 
   const target = campaigns[0]
@@ -283,24 +275,8 @@ export async function triggerDisparosAction(ws: string): Promise<{ ok: true; mes
   if (error) return { ok: false, error: 'Não consegui ativar os envios.' }
 
   await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'broadcast_campaign.start_now', entityType: 'broadcast_campaign', entityId: target.id })
+  const tick = await whatsappTick(createAdminClient(), c.workspace.id, Date.now() + 25_000).catch(() => null)
   revalidatePath(`/a/${ws}/disparos`)
-  return { ok: true, message: `Disparos iniciados para "${target.name}"! ${launchMessage(launch)}`.trim() }
-}
-
-/** Tenta iniciar o robô localmente no computador do usuário ou registra o pedido na nuvem. */
-export async function startLocalWorkerAction(ws: string): Promise<{ ok: true; isVercel?: boolean; message: string } | Fail> {
-  const c = await ctx(ws)
-  if ('error' in c) return { ok: false, error: c.error! }
-
-  // Garante o pedido de conexão no banco
-  await c.db
-    .from('whatsapp_sessions')
-    .upsert({ workspace_id: c.workspace.id, desired_state: 'connected' }, { onConflict: 'workspace_id' })
-  await c.db
-    .from('whatsapp_sessions')
-    .update({ desired_state: 'connected' })
-    .eq('workspace_id', c.workspace.id)
-
-  const r = await ensureWorkerRunning(c.db, c.workspace.id)
-  return { ok: true, isVercel: r.state === 'manual', message: launchMessage(r) }
+  const note = tick && !tick.connected ? ' Conecte o WhatsApp para começar a enviar.' : ''
+  return { ok: true, message: `Disparos iniciados para "${target.name}"!${note}` }
 }
