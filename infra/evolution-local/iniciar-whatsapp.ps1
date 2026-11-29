@@ -1,4 +1,4 @@
-# Liga o servidor do WhatsApp (Evolution API) no seu PC para TESTE e conecta o Undercut publicado a ele.
+﻿# Liga o servidor do WhatsApp (Evolution API) no seu PC para TESTE e conecta o Undercut publicado a ele.
 #
 #   1. Gera as chaves (uma vez) em infra\evolution-local\.env  — nunca são exibidas nem commitadas
 #   2. Sobe a Evolution API + Postgres no Docker
@@ -46,16 +46,16 @@ docker compose -f (Join-Path $here 'docker-compose.yml') --env-file $envFile up 
 if ($LASTEXITCODE -ne 0) { throw 'docker compose falhou — veja a mensagem acima.' }
 $ok = $false
 for ($i = 0; $i -lt 60; $i++) {
-  try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/' -TimeoutSec 3 | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 3 }
+  try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18080/' -TimeoutSec 3 | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 3 }
 }
 if (-not $ok) { throw 'A Evolution API não respondeu em 3 min. Rode: docker compose -f infra\evolution-local\docker-compose.yml logs evolution' }
-Write-Host 'Evolution API no ar em http://127.0.0.1:8080' -ForegroundColor Green
+Write-Host 'Evolution API no ar em http://127.0.0.1:18080' -ForegroundColor Green
 
 # 3) Túnel
 Write-Step 'Abrindo o túnel para a internet (cloudflared)'
 Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 if (Test-Path $log) { Remove-Item $log -Force }
-$tunnel = Start-Process -FilePath 'cloudflared' -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:8080', '--logfile', $log) -PassThru -WindowStyle Hidden
+$tunnel = Start-Process -FilePath 'cloudflared' -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:18080', '--logfile', $log) -PassThru -WindowStyle Hidden
 $url = $null
 for ($i = 0; $i -lt 40 -and -not $url; $i++) {
   Start-Sleep -Seconds 2

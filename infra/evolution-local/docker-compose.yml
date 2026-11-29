@@ -8,7 +8,7 @@ services:
     image: evoapicloud/evolution-api:v2.3.8
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8080:8080" # só no próprio PC; a internet chega pelo túnel
+      - "127.0.0.1:18080:8080" # só no próprio PC (18080: a 8080 pode estar ocupada); a internet chega pelo túnel
     environment:
       SERVER_URL: http://localhost:8080
       AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?rode iniciar-whatsapp.ps1}
