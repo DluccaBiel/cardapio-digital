@@ -1,0 +1,46 @@
+# Evolution API no seu PC (TESTE) — mantém o WhatsApp conectado enquanto o PC e o Docker estiverem ligados.
+# Não rode direto: use iniciar-whatsapp.ps1 (gera as chaves em .env, abre o túnel e configura a Vercel).
+# Para produção 24 h, suba este mesmo compose num servidor (ver docs/whatsapp-evolution.md).
+name: undercut-evolution
+
+services:
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080" # só no próprio PC; a internet chega pelo túnel
+    environment:
+      SERVER_URL: http://localhost:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?rode iniciar-whatsapp.ps1}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${POSTGRES_PASSWORD:?rode iniciar-whatsapp.ps1}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: undercut
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      LOG_LEVEL: ERROR,WARN
+      DEL_INSTANCE: "false"
+    volumes:
+      - evolution_instances:/evolution/instances
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?rode iniciar-whatsapp.ps1}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  evolution_instances: {}
+  evolution_pg: {}

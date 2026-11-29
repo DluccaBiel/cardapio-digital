@@ -14,7 +14,9 @@
     "test": "vitest run tests",
     "worker": "npm --prefix apps/whatsapp-worker start",
     "worker:install": "npm --prefix apps/whatsapp-worker install",
-    "worker:setup": "node apps/whatsapp-worker/scripts/setup-env.mjs"
+    "worker:setup": "node apps/whatsapp-worker/scripts/setup-env.mjs",
+    "whatsapp:local": "powershell -ExecutionPolicy Bypass -File infra/evolution-local/iniciar-whatsapp.ps1",
+    "whatsapp:local:parar": "docker compose -f infra/evolution-local/docker-compose.yml --env-file infra/evolution-local/.env down"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
