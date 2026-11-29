@@ -46,7 +46,7 @@ import { KIND_LABEL } from '@/lib/reports/blocks'
 import { composeReport, headline, int, money, PERIOD_KEYS, PERIOD_LABEL, reportMessage, type PeriodKey, type ReportPayload, type ReportSource, type Show } from '@/lib/reports/format'
 import type { GroupView, HistoryRow, ReportsData, ScheduleView, SettingsView, TargetView } from '@/lib/reports/views'
 import { FieldLabel, Toast, Toggle, cn } from '@/components/hub/ui'
-import { ConnectionsTab } from '@/components/hub/reports/ConnectionsTab'
+import { ConnectionsTab, SyncProgress } from '@/components/hub/reports/ConnectionsTab'
 import { WhatsAppCard } from '@/components/hub/prospect/DisparosScreen'
 import { PageHeader, Pill, Segmented } from '@/components/hub/prospect/shared'
 
@@ -155,17 +155,41 @@ export function ReportsScreen({
   }, [ws, canManageWhatsapp, pendingLink])
   const ready = workerOnline === true && session?.status === 'ready'
   // Grupos: só são lidos quando você clica em "Sincronizar grupos" (depois de conectar).
+  // Enquanto lê, a tela mostra o tempo correndo ao vivo + estimativa (duração real da última leitura).
+  const [syncStart, setSyncStart] = useState<number | null>(null)
+  const [syncNow, setSyncNow] = useState(() => Date.now())
+  const [syncEstimate, setSyncEstimate] = useState(60)
+  useEffect(() => {
+    try {
+      const v = Number(window.localStorage.getItem('uc.groupsSyncSec'))
+      if (v > 0) setSyncEstimate(Math.round(v))
+    } catch {}
+  }, [])
+  useEffect(() => {
+    if (!syncStart) return
+    setSyncNow(Date.now())
+    const id = window.setInterval(() => setSyncNow(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [syncStart])
+  const syncElapsed = syncStart ? Math.max(0, Math.floor((syncNow - syncStart) / 1000)) : 0
   const requestGroups = useCallback(async () => {
+    const started = Date.now()
     setWaiting(true)
-    flash('Lendo os grupos do WhatsApp — com muitos grupos leva até 1 minuto.')
+    setSyncStart(started)
     try {
       const r = await requestGroupsSyncAction(ws)
       if (!r.ok) return flash(r.error)
       setGroups(r.groups)
       setGroupsSyncedAt(r.syncedAt)
-      flash(`${r.groups.length} grupo(s) lido(s) do WhatsApp.`)
+      const took = Math.max(1, Math.round((Date.now() - started) / 1000))
+      setSyncEstimate(took)
+      try {
+        window.localStorage.setItem('uc.groupsSyncSec', String(took))
+      } catch {}
+      flash(`${r.groups.length} grupo(s) lido(s) do WhatsApp em ${took} s.`)
     } finally {
       setWaiting(false)
+      setSyncStart(null)
     }
   }, [ws, flash])
 
@@ -341,6 +365,9 @@ export function ReportsScreen({
         }
         groupsSyncedAt={groupsSyncedAt}
         waiting={waiting}
+        syncElapsed={syncElapsed}
+        syncEstimate={syncEstimate}
+        showProgress={tab !== 'conexoes'}
         onRequestGroups={() => requestGroups()}
         canWrite={canWrite}
         flash={flash}
@@ -400,6 +427,8 @@ export function ReportsScreen({
           apiError={apiError}
           onSession={onSession}
           waiting={waiting}
+          syncElapsed={syncElapsed}
+          syncEstimate={syncEstimate}
           onRequestGroups={() => requestGroups()}
           canWrite={canWrite}
           flash={flash}
@@ -448,6 +477,10 @@ function WhatsappBar(props: {
   linkedTo: (jid: string) => string[]
   groupsSyncedAt: string | null
   waiting: boolean
+  syncElapsed: number
+  syncEstimate: number
+  /** Barra de progresso aqui (a aba Conexões já mostra a dela no passo 2). */
+  showProgress: boolean
   onRequestGroups: () => void
   flash: (t: string) => void
 }) {
@@ -546,7 +579,7 @@ function WhatsappBar(props: {
                   ? props.apiError || 'O servidor do WhatsApp não respondeu.'
                   : ready
                     ? props.waiting
-                      ? 'Lendo os grupos do número…'
+                      ? `Lendo os grupos… ${props.syncElapsed} s de ~${props.syncEstimate} s`
                       : props.groupsSyncedAt
                         ? `${props.groups.length} grupo(s) · lidos em ${fmtDateTime(props.groupsSyncedAt)}`
                         : 'Conectado — clique em "Sincronizar grupos" para ler os grupos'
@@ -577,7 +610,7 @@ function WhatsappBar(props: {
           </button>
           {ready && props.canWrite && (
             <button type="button" className={BTN_GHOST} onClick={props.onRequestGroups} disabled={props.waiting}>
-              {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {props.waiting ? 'Lendo grupos…' : 'Sincronizar grupos'}
+              {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {props.waiting ? `Lendo grupos… ${props.syncElapsed} s` : 'Sincronizar grupos'}
             </button>
           )}
           {ready || open ? (
@@ -591,6 +624,11 @@ function WhatsappBar(props: {
           )}
         </div>
       </section>
+      {props.waiting && props.showProgress && (
+        <div className="-mt-3 mb-5">
+          <SyncProgress elapsed={props.syncElapsed} estimate={props.syncEstimate} />
+        </div>
+      )}
       {open && (
         <WhatsAppCard ws={props.ws} session={session} onSession={props.onSession} workerOnline={workerOnline} apiError={props.apiError} flash={props.flash} />
       )}
