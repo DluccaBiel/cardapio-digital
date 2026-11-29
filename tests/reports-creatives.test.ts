@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { creativeInfo, safeAdLink, type CampaignResult } from '../lib/reports/blocks'
+import { bestVideoThumb, creativeInfo, creativeVideoId, isSmallThumb, safeAdLink, type CampaignResult } from '../lib/reports/blocks'
 import { emptyMetrics } from '../lib/reports/blocks'
 import { composeReport, DEFAULT_SHOW, highlights, reportMessage, type ReportSource } from '../lib/reports/format'
 
@@ -27,6 +27,28 @@ describe('criativo real (formato, imagem e link)', () => {
     expect(creativeInfo({ effective_object_story_id: '111/../x' }).link).toBeNull()
     expect(safeAdLink('https://evil.example.com/fb.me')).toBeNull()
     expect(safeAdLink('http://fb.me/abc')).toBeNull()
+  })
+
+  it('prefere a imagem ORIGINAL à miniatura de 64 px (estático e capa do vídeo)', () => {
+    const MINI = 'https://scontent.xx.fbcdn.net/v/t45/mini_64.jpg'
+    expect(creativeInfo({ object_type: 'PHOTO', thumbnail_url: MINI, image_url: CDN }).thumbnail).toBe(CDN)
+    expect(creativeInfo({ video_id: '7', thumbnail_url: MINI, object_story_spec: { video_data: { video_id: '7', image_url: CDN } } }).thumbnail).toBe(CDN)
+    // só a miniatura: usa, e marca que vale buscar a capa grande
+    const cr = { video_id: '7', thumbnail_url: MINI }
+    expect(creativeInfo(cr).thumbnail).toBe(MINI)
+    expect(isSmallThumb(cr, MINI)).toBe(true)
+    expect(creativeVideoId(cr)).toBe('7')
+    expect(creativeVideoId({ video_id: '../x' })).toBeNull()
+  })
+
+  it('capa do vídeo: a preferida (se grande) ou a maior; só servidores da Meta', () => {
+    const big = 'https://scontent.xx.fbcdn.net/big.jpg'
+    const pref = 'https://scontent.xx.fbcdn.net/pref.jpg'
+    expect(bestVideoThumb([{ uri: CDN, width: 120, height: 90 }, { uri: big, width: 1280, height: 720 }])).toBe(big)
+    expect(bestVideoThumb([{ uri: pref, width: 640, height: 360, is_preferred: true }, { uri: big, width: 1280, height: 720 }])).toBe(pref)
+    expect(bestVideoThumb([{ uri: CDN, width: 120, height: 90, is_preferred: true }, { uri: big, width: 1280, height: 720 }])).toBe(big)
+    expect(bestVideoThumb([{ uri: 'https://evil.example.com/a.jpg', width: 2000, height: 2000 }])).toBeNull()
+    expect(bestVideoThumb(undefined)).toBeNull()
   })
 
   it('imagem fora dos servidores da Meta não é usada', () => {

@@ -309,11 +309,32 @@ export function creativeInfo(cr: RawCreative | null | undefined, previewLink?: s
   const isVideo = Boolean(cr.video_id || spec?.video_data?.video_id || feed?.videos?.length || cr.object_type === 'VIDEO')
   const isCarousel = !isVideo && (spec?.link_data?.child_attachments?.length ?? 0) > 1
   const format: AdFormat = isVideo ? 'video' : isCarousel ? 'carousel' : 'image'
-  // thumbnail_url já vem no tamanho pedido (ex.: 600 px) — para vídeo é o quadro do vídeo.
+  // Imagem ORIGINAL primeiro (capa do vídeo / imagem do anúncio). thumbnail_url vem com 64 px quando o
+  // criativo é lido a partir do anúncio (a Meta ignora thumbnail_width nesse caso) — fica só de reserva.
   const thumbnail = isVideo
-    ? (safeAdImage(cr.thumbnail_url) ?? safeAdImage(spec?.video_data?.image_url) ?? safeAdImage(feed?.videos?.[0]?.thumbnail_url) ?? safeAdImage(cr.image_url))
-    : (safeAdImage(cr.thumbnail_url) ?? safeAdImage(cr.image_url) ?? safeAdImage(spec?.link_data?.picture) ?? safeAdImage(feed?.images?.[0]?.url))
+    ? (safeAdImage(spec?.video_data?.image_url) ?? safeAdImage(feed?.videos?.[0]?.thumbnail_url) ?? safeAdImage(cr.image_url) ?? safeAdImage(cr.thumbnail_url))
+    : (safeAdImage(cr.image_url) ?? safeAdImage(spec?.link_data?.picture) ?? safeAdImage(feed?.images?.[0]?.url) ?? safeAdImage(cr.thumbnail_url))
   const story = cr.effective_object_story_id && /^[0-9_]+$/.test(cr.effective_object_story_id) ? `https://www.facebook.com/${cr.effective_object_story_id}` : null
   const link = safeAdLink(previewLink) ?? safeAdLink(cr.instagram_permalink_url) ?? safeAdLink(story)
   return { format, thumbnail, link }
+}
+
+/** Id do vídeo do criativo (para buscar a capa em tamanho grande), se houver. */
+export function creativeVideoId(cr: RawCreative | null | undefined): string | null {
+  const id = cr?.video_id ?? cr?.object_story_spec?.video_data?.video_id ?? cr?.asset_feed_spec?.videos?.[0]?.video_id ?? null
+  return id && /^\d+$/.test(id) ? id : null
+}
+
+/** A imagem escolhida é só a miniatura pequena (thumbnail_url) — vale buscar uma maior. */
+export function isSmallThumb(cr: RawCreative | null | undefined, chosen: string | null): boolean {
+  return Boolean(chosen && cr?.thumbnail_url && chosen === cr.thumbnail_url)
+}
+
+/** Maior capa entre as miniaturas de um vídeo (prefere a marcada como preferida). */
+export function bestVideoThumb(list: { uri?: string; width?: number; height?: number; is_preferred?: boolean }[] | null | undefined): string | null {
+  const ok = (list ?? []).filter((t) => safeAdImage(t.uri))
+  if (!ok.length) return null
+  const pref = ok.find((t) => t.is_preferred)
+  const big = [...ok].sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0))[0]
+  return (pref && (pref.width ?? 0) >= 300 ? pref.uri : big?.uri) ?? null
 }
