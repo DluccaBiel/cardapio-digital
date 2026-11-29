@@ -36,15 +36,6 @@ async function listAll<T>(url: string, maxPages = 6): Promise<T[]> {
 }
 
 
-function safeImage(url: string | undefined): string | null {
-  if (!url) return null
-  try {
-    const u = new URL(url)
-    return u.protocol === 'https:' && /(^|\.)(fbcdn\.net|facebook\.com|fbsbx\.com|cdninstagram\.com)$/.test(u.hostname) ? url : null
-  } catch {
-    return null
-  }
-}
 
 /** Campanhas da conta com resultado por objetivo (período atual e, se pedido, o anterior) + top anúncios. */
 export async function fetchAccountReport(
@@ -118,35 +109,33 @@ export async function fetchAccountReport(
     .sort((x, y) => y.result - x.result || y.spend - x.spend)
     .slice(0, 3)
   if (ranked.length) {
-    const ids = ranked.map((a) => a.id).join(',')
-    try {
-      // Criativo completo: formato (vídeo/estático/carrossel), imagem real em 600 px e link para ver o anúncio.
-      const full = await graphGet<Record<string, { creative?: RawCreative; preview_shareable_link?: string }>>(
-        `${G()}/?${authParams(token, {
-          ids,
-          fields:
-            'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}',
-          thumbnail_width: '600',
-          thumbnail_height: '600',
-        })}`,
-      )
-      for (const a of ranked) {
-        const info = creativeInfo(full[a.id]?.creative, full[a.id]?.preview_shareable_link)
-        a.thumbnail = info.thumbnail
-        a.format = info.format
-        a.link = info.link
-      }
-    } catch {
-      try {
-        // Plano B (campos mínimos): ao menos a imagem.
-        const thumbs = await graphGet<Record<string, { creative?: { thumbnail_url?: string; image_url?: string } }>>(
-          `${G()}/?${authParams(token, { ids, fields: 'creative{thumbnail_url,image_url}', thumbnail_width: '600', thumbnail_height: '600' })}`,
-        )
-        for (const a of ranked) a.thumbnail = safeImage(thumbs[a.id]?.creative?.thumbnail_url) ?? safeImage(thumbs[a.id]?.creative?.image_url)
-      } catch {
-        // sem miniatura: o card mostra só o nome
-      }
-    }
+    // Cada anúncio direto pelo nó dele (GET /{ad_id}) — a consulta em lote "?ids=" falhava inteira (erro 100)
+    // quando um dos anúncios não podia ser lido, e aí nenhum criativo aparecia.
+    // Três níveis: completo → básico (formato + imagem) → só a imagem. Um campo recusado não derruba o resto.
+    const TIERS = [
+      'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}',
+      'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id}',
+      'creative{thumbnail_url,image_url}',
+    ]
+    await Promise.all(
+      ranked.map(async (a) => {
+        if (!/^\d+$/.test(a.id)) return
+        for (const fields of TIERS) {
+          try {
+            const ad = await graphGet<{ creative?: RawCreative; preview_shareable_link?: string }>(
+              `${G()}/${a.id}?${authParams(token, { fields, thumbnail_width: '600', thumbnail_height: '600' })}`,
+            )
+            const info = creativeInfo(ad.creative, ad.preview_shareable_link)
+            a.thumbnail = info.thumbnail
+            a.format = fields === TIERS[2] ? null : info.format
+            a.link = info.link
+            return
+          } catch {
+            // tenta o próximo nível com menos campos
+          }
+        }
+      }),
+    )
   }
   const acc = account.data?.[0]
   return { campaigns: out, reach: Number(acc?.reach ?? 0) || 0, impressions: Number(acc?.impressions ?? 0) || 0, topAds: ranked }
