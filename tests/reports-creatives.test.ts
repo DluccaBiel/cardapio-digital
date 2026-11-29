@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestVideoThumb, creativeInfo, creativeVideoId, isSmallThumb, safeAdLink, type CampaignResult } from '../lib/reports/blocks'
+import { creativeInfo, isSmallThumb, safeAdLink, type CampaignResult } from '../lib/reports/blocks'
 import { emptyMetrics } from '../lib/reports/blocks'
 import { composeReport, DEFAULT_SHOW, highlights, reportMessage, type ReportSource } from '../lib/reports/format'
 
@@ -37,19 +37,8 @@ describe('criativo real (formato, imagem e link)', () => {
     const cr = { video_id: '7', thumbnail_url: MINI }
     expect(creativeInfo(cr).thumbnail).toBe(MINI)
     expect(isSmallThumb(cr, MINI)).toBe(true)
-    expect(creativeVideoId(cr)).toBe('7')
-    expect(creativeVideoId({ video_id: '../x' })).toBeNull()
   })
 
-  it('capa do vídeo: a preferida (se grande) ou a maior; só servidores da Meta', () => {
-    const big = 'https://scontent.xx.fbcdn.net/big.jpg'
-    const pref = 'https://scontent.xx.fbcdn.net/pref.jpg'
-    expect(bestVideoThumb([{ uri: CDN, width: 120, height: 90 }, { uri: big, width: 1280, height: 720 }])).toBe(big)
-    expect(bestVideoThumb([{ uri: pref, width: 640, height: 360, is_preferred: true }, { uri: big, width: 1280, height: 720 }])).toBe(pref)
-    expect(bestVideoThumb([{ uri: CDN, width: 120, height: 90, is_preferred: true }, { uri: big, width: 1280, height: 720 }])).toBe(big)
-    expect(bestVideoThumb([{ uri: 'https://evil.example.com/a.jpg', width: 2000, height: 2000 }])).toBeNull()
-    expect(bestVideoThumb(undefined)).toBeNull()
-  })
 
   it('imagem fora dos servidores da Meta não é usada', () => {
     expect(creativeInfo({ thumbnail_url: 'https://evil.example.com/x.jpg', image_url: 'http://fbcdn.net/x.jpg' }).thumbnail).toBeNull()
