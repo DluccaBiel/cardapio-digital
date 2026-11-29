@@ -6,7 +6,6 @@ import { audit } from '../../../../lib/audit'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { createServerClient } from '../../../../lib/supabaseServer'
 import { icpFromLead } from '../../../../lib/sdr/score'
-import { startLocalWorkerAction } from '../disparos/actions'
 import type { SdrSearchView, SdrLeadView } from '../../../../lib/sdr/types'
 
 export type { SdrSearchView, SdrLeadView }
@@ -44,11 +43,6 @@ export async function sdrRequestSearchAction(ws: string, input: unknown): Promis
   if ('error' in c) return { ok: false, error: c.error! }
   const parsed = searchSchema.safeParse(input)
   if (!parsed.success) return { ok: false, error: 'Informe a cidade (e UF com 2 letras, se quiser).' }
-
-  // Tenta ligar o robô se estiver rodando localmente
-  try {
-    await startLocalWorkerAction(ws)
-  } catch {}
 
   const { data, error } = await c.db
     .from('prospect_searches')

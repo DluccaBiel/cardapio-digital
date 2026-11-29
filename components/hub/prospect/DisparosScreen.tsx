@@ -5,8 +5,6 @@ import { useRouter } from 'next/navigation'
 import {
   AlertTriangle,
   CalendarClock,
-  Check,
-  Copy,
   Loader2,
   Pause,
   Play,
@@ -14,24 +12,21 @@ import {
   Radio,
   Plus,
   Users,
-  Send,
   ShieldCheck,
   Smartphone,
-  Terminal,
   X,
-  Zap,
 } from 'lucide-react'
 import type { Campaign, ProspectLead, WhatsappSession } from '../../../lib/db/disparos'
 import {
   addManualLeadsAction,
   createCampaignAction,
   setCampaignStatusAction,
-  startLocalWorkerAction,
   triggerCampaignNowAction,
   triggerDisparosAction,
   whatsappConnectAction,
   whatsappStatusAction,
 } from '../../../app/a/[ws]/disparos/actions'
+import { whatsappTickAction } from '../../../app/a/[ws]/relatorios/actions'
 import { FieldLabel, Toast, cn } from '../ui'
 import { PageHeader, Pill } from './shared'
 
@@ -119,24 +114,49 @@ export function DisparosScreen({ ws, canManage, ready, initialSession, leads: in
     window.setTimeout(() => setToast(null), 4000)
   }, [])
 
+  const router = useRouter()
   const [session, setSession] = useState<WhatsappSession | null>(initialSession)
+  /** Servidor do WhatsApp respondendo agora (null = verificando). */
   const [workerOnline, setWorkerOnline] = useState<boolean | null>(null)
+  const [apiError, setApiError] = useState<string | null>(null)
+  const pendingLink = workerOnline === true && (session?.status === 'qr' || session?.status === 'connecting')
+  const onSession = useCallback((s: WhatsappSession | null, online: boolean) => {
+    setSession(s)
+    setWorkerOnline(online)
+  }, [])
 
+  // Status real, consultado no servidor do WhatsApp (QR na tela: a cada 2 s).
   useEffect(() => {
+    if (!canManage) return
     let alive = true
     const tick = async () => {
       const r = await whatsappStatusAction(ws).catch(() => null)
       if (!alive || !r || !r.ok) return
       setSession(r.session)
       setWorkerOnline(r.workerOnline)
+      setApiError(r.apiError)
     }
     tick()
-    const id = window.setInterval(tick, 3000)
+    const id = window.setInterval(tick, pendingLink ? 2000 : 8000)
     return () => {
       alive = false
       window.clearInterval(id)
     }
-  }, [ws])
+  }, [ws, canManage, pendingLink])
+
+  // Com a tela aberta, a própria tela empurra a fila de envios (o cron cobre quando ela está fechada).
+  useEffect(() => {
+    if (!canManage || !ready) return
+    let busy = false
+    const id = window.setInterval(async () => {
+      if (busy) return
+      busy = true
+      const r = await whatsappTickAction(ws).catch(() => null)
+      busy = false
+      if (r?.ok && r.sent > 0) router.refresh()
+    }, 30_000)
+    return () => window.clearInterval(id)
+  }, [ws, canManage, ready, router])
 
   // Público: leads conhecidos + novos desta busca, com seleção
   const [leads, setLeads] = useState<ProspectLead[]>(initialLeads)
@@ -190,25 +210,9 @@ export function DisparosScreen({ ws, canManage, ready, initialSession, leads: in
         </div>
       )}
 
-      {ready && canManage && (
-        <RobotControlBanner
-          ws={ws}
-          session={session}
-          workerOnline={workerOnline}
-          campaigns={campaigns}
-          flash={flash}
-        />
-      )}
+      {ready && canManage && <DispatchBar ws={ws} session={session} workerOnline={workerOnline} campaigns={campaigns} flash={flash} />}
 
-      {ready && canManage && (
-        <WhatsAppCard
-          ws={ws}
-          session={session}
-          setSession={setSession}
-          workerOnline={workerOnline}
-          flash={flash}
-        />
-      )}
+      {ready && canManage && <WhatsAppCard ws={ws} session={session} onSession={onSession} workerOnline={workerOnline} apiError={apiError} flash={flash} />}
       {ready && canManage && <PublicoCard ws={ws} leads={leads} setLeads={setLeads} selected={selected} setSelected={setSelected} flash={flash} />}
       {ready && canManage && <CampaignForm ws={ws} selected={selected} leads={leads} onCreated={() => setSelected(new Set())} flash={flash} />}
       {ready && <CampaignList ws={ws} campaigns={campaigns} canManage={canManage} flash={flash} />}
@@ -219,9 +223,9 @@ export function DisparosScreen({ ws, canManage, ready, initialSession, leads: in
 }
 
 // ===========================================================================
-// Barra de Controle do Robô & Disparos
+// Barra de status dos disparos (sem robô: o envio sai pelo servidor do WhatsApp)
 // ===========================================================================
-function RobotControlBanner({
+function DispatchBar({
   ws,
   session,
   workerOnline,
@@ -236,37 +240,15 @@ function RobotControlBanner({
 }) {
   const router = useRouter()
   const [pending, start] = useTransition()
-  const [copied, setCopied] = useState(false)
 
   const activeCamp = campaigns.find((c) => c.status === 'enviando')
   const nextCamp = campaigns.find((c) => c.status === 'agendada' || c.status === 'pausada')
-  const isLinked = session?.status === 'ready' || session?.status === 'syncing'
+  const isLinked = workerOnline === true && session?.status === 'ready'
 
-  const copyCommand = () => {
-    navigator.clipboard.writeText('npm run worker')
-    setCopied(true)
-    flash('Comando "npm run worker" copiado!')
-    window.setTimeout(() => setCopied(false), 2500)
-  }
-
-  const handleStartRobotAndDispatch = () => {
+  const handleStart = () => {
     start(async () => {
-      // 1. Inicia ou garante robô local se estiver offline
-      if (workerOnline === false) {
-        const wr = await startLocalWorkerAction(ws)
-        if (!wr.ok) return flash(wr.error)
-        if (wr.isVercel) {
-          flash(wr.message)
-        }
-      }
-
-      // 2. Dispara a campanha pronta ou ativa a primeira agendada/pausada
-      const dr = await triggerDisparosAction(ws)
-      if (!dr.ok) {
-        flash(dr.error)
-      } else {
-        flash(dr.message)
-      }
+      const r = await triggerDisparosAction(ws)
+      flash(r.ok ? r.message : r.error)
       router.refresh()
     })
   }
@@ -283,43 +265,25 @@ function RobotControlBanner({
   return (
     <div className="mb-6 overflow-hidden rounded-[8px] border border-[#D7141F]/40 bg-gradient-to-r from-[#1A0A0D] via-[#111113] to-[#0E0E10] p-4 shadow-[0_0_20px_rgba(215,20,31,0.08)]">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        {/* Status Telemetria */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-[6px] border border-[#D7141F]/50 bg-[#250D11] text-[#D7141F]">
             <Radio size={20} className={activeCamp ? 'animate-pulse text-[#22C55E]' : ''} />
           </div>
-
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] font-bold tracking-wider uppercase text-[#CFCBC4]">
-                Robô de Disparos
-              </span>
-              {workerOnline === true && (
-                <span className="inline-flex items-center gap-1 rounded bg-[#15803D]/25 px-2 py-0.5 text-[10px] font-bold text-[#4ADE80]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#4ADE80] animate-ping" />
-                  ONLINE
-                </span>
-              )}
-              {workerOnline === false && (
-                <span className="inline-flex items-center gap-1 rounded bg-[#B91C1C]/25 px-2 py-0.5 text-[10px] font-bold text-[#F87171]">
-                  DESLIGADO
-                </span>
-              )}
-              {isLinked ? (
-                <span className="rounded bg-[#15803D]/15 px-2 py-0.5 text-[10px] font-medium text-[#86EFAC]">
-                  WhatsApp Conectado
-                </span>
+              <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#CFCBC4]">Disparos</span>
+              {workerOnline === null ? (
+                <span className="rounded bg-[#2A2A2E] px-2 py-0.5 text-[10px] font-medium text-[#8E8A86]">Verificando WhatsApp…</span>
+              ) : isLinked ? (
+                <span className="rounded bg-[#15803D]/15 px-2 py-0.5 text-[10px] font-medium text-[#86EFAC]">WhatsApp conectado</span>
+              ) : workerOnline === false ? (
+                <span className="rounded bg-[#B91C1C]/25 px-2 py-0.5 text-[10px] font-bold text-[#F87171]">Servidor do WhatsApp sem resposta</span>
               ) : session?.status === 'qr' ? (
-                <span className="rounded bg-[#78350F]/20 px-2 py-0.5 text-[10px] font-medium text-[#FBBF24]">
-                  Aguardando Leitura do QR
-                </span>
+                <span className="rounded bg-[#78350F]/20 px-2 py-0.5 text-[10px] font-medium text-[#FBBF24]">Aguardando leitura do QR</span>
               ) : (
-                <span className="rounded bg-[#2A2A2E] px-2 py-0.5 text-[10px] font-medium text-[#8E8A86]">
-                  WhatsApp Desconectado
-                </span>
+                <span className="rounded bg-[#2A2A2E] px-2 py-0.5 text-[10px] font-medium text-[#8E8A86]">WhatsApp desconectado</span>
               )}
             </div>
-
             <p className="mt-0.5 text-[12px] text-[#ECE9E3]">
               {activeCamp ? (
                 <span>
@@ -330,28 +294,13 @@ function RobotControlBanner({
                   Fila pronta: <b className="text-white">{nextCamp.name}</b> ({nextCamp.total} contatos)
                 </span>
               ) : (
-                <span className="text-[#8E8A86]">
-                  Nenhum disparo na fila. Monte o público e agende uma mensagem abaixo.
-                </span>
+                <span className="text-[#8E8A86]">Nenhum disparo na fila. Monte o público e agende uma mensagem abaixo.</span>
               )}
             </p>
           </div>
         </div>
 
-        {/* Botão de Ação Principal */}
         <div className="flex flex-wrap items-center gap-2">
-          {workerOnline === false && (
-            <button
-              type="button"
-              onClick={copyCommand}
-              title="Copiar comando para rodar no terminal"
-              className="inline-flex items-center gap-1.5 rounded-[5px] border border-[#2A2A2E] bg-[#0B0B0C] px-3 py-2 text-[12px] font-mono text-[#CFCBC4] hover:border-[#D7141F] hover:text-white"
-            >
-              {copied ? <Check size={13} className="text-[#4ADE80]" /> : <Terminal size={13} />}
-              npm run worker
-            </button>
-          )}
-
           {activeCamp ? (
             <button
               type="button"
@@ -360,17 +309,17 @@ function RobotControlBanner({
               className="inline-flex items-center gap-1.5 rounded-[5px] bg-[#F59E0B] px-5 py-2.5 text-[13px] font-bold text-black hover:bg-[#D97706] disabled:opacity-40"
             >
               {pending ? <Loader2 size={15} className="animate-spin" /> : <Pause size={15} />}
-              Pausar Disparos
+              Pausar disparos
             </button>
           ) : (
             <button
               type="button"
-              disabled={pending}
-              onClick={handleStartRobotAndDispatch}
+              disabled={pending || !nextCamp}
+              onClick={handleStart}
               className="inline-flex items-center gap-2 rounded-[5px] bg-[#16A34A] px-5 py-2.5 text-[13px] font-bold text-white shadow-lg shadow-[#16A34A]/25 hover:bg-[#15803D] active:scale-[0.99] disabled:opacity-40"
             >
               {pending ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
-              Iniciar Robô & Disparos
+              Iniciar disparos
             </button>
           )}
         </div>
@@ -380,49 +329,39 @@ function RobotControlBanner({
 }
 
 // ===========================================================================
-// 1) Conexão WhatsApp (QR → vinculado → sincronização)
+// 1) Conexão WhatsApp — QR real gerado no clique, status consultado agora
 // ===========================================================================
 export function WhatsAppCard({
   ws,
   session,
-  setSession,
+  onSession,
   workerOnline,
+  apiError,
   flash,
 }: {
   ws: string
   session: WhatsappSession | null
-  setSession: React.Dispatch<React.SetStateAction<WhatsappSession | null>>
+  onSession: (session: WhatsappSession | null, online: boolean) => void
+  /** Servidor do WhatsApp respondendo agora (null = verificando). */
   workerOnline: boolean | null
+  apiError: string | null
   flash: (t: string) => void
 }) {
   const [pending, start] = useTransition()
-  const [copied, setCopied] = useState(false)
 
-  const wants = session?.desired_state === 'connected'
-  const st = session?.status ?? 'disconnected'
-  const linked = st === 'syncing' || st === 'ready'
-
-  const copyWorkerCmd = () => {
-    navigator.clipboard.writeText('npm run worker')
-    setCopied(true)
-    flash('Comando "npm run worker" copiado!')
-    window.setTimeout(() => setCopied(false), 2500)
-  }
-
-  const handleStartLocalWorker = () => {
-    start(async () => {
-      const r = await startLocalWorkerAction(ws)
-      if (!r.ok) return flash(r.error)
-      flash(r.message)
-    })
-  }
+  const checking = workerOnline === null
+  const offline = workerOnline === false
+  // Sem resposta do servidor, nunca mostramos o "conectado" guardado no banco.
+  const st = workerOnline ? (session?.status ?? 'disconnected') : 'disconnected'
+  const linked = st === 'ready'
 
   function request(connect: boolean) {
     start(async () => {
+      if (!connect && !window.confirm('Desconectar este WhatsApp do Undercut? Os envios param até conectar de novo.')) return
       const r = await whatsappConnectAction(ws, connect)
       if (!r.ok) return flash(r.error)
-      setSession((s) => ({ ...(s ?? ({} as WhatsappSession)), desired_state: connect ? 'connected' : 'disconnected', last_error: null }))
-      flash(connect ? 'Pedido enviado ao robô — o QR code aparece em instantes.' : 'Desconectando…')
+      onSession(r.session, r.workerOnline)
+      flash(connect ? (r.session?.status === 'ready' ? 'Este WhatsApp já está conectado.' : 'QR code gerado — leia com o celular.') : 'WhatsApp desconectado.')
     })
   }
 
@@ -433,81 +372,53 @@ export function WhatsAppCard({
           <Smartphone size={18} className="text-[#D7141F]" /> Conexão do WhatsApp
         </h2>
         <div className="flex items-center gap-2">
-          {linked ? <Pill tone="green">Vinculado</Pill> : wants ? <Pill tone="amber">Conectando</Pill> : <Pill>Desconectado</Pill>}
-          {workerOnline === false && <Pill tone="red">Robô desligado</Pill>}
-          {workerOnline && st === 'error' && <Pill tone="red">Erro</Pill>}
-          {workerOnline && <Pill tone="green">Robô online</Pill>}
+          {checking ? (
+            <Pill>Verificando</Pill>
+          ) : offline ? (
+            <Pill tone="red">Sem resposta</Pill>
+          ) : linked ? (
+            <Pill tone="green">Conectado</Pill>
+          ) : st === 'qr' ? (
+            <Pill tone="amber">Aguardando QR</Pill>
+          ) : st === 'connecting' ? (
+            <Pill tone="amber">Conectando</Pill>
+          ) : (
+            <Pill>Desconectado</Pill>
+          )}
         </div>
       </div>
 
-      {workerOnline === false && (
+      <p className="mb-3 font-mono text-[11px] text-[#8E8A86]">
+        Status real: <b className="text-[#ECE9E3]">{checking ? 'verificando…' : offline ? 'servidor do WhatsApp sem resposta' : STATUS_TEXT[st] ?? st}</b>
+        {!checking && !offline && session?.worker_seen_at ? ` · verificado ${fmtDateTime(session.worker_seen_at)}` : ''}
+      </p>
+
+      {offline && (
         <div className="mb-4 rounded-[5px] border border-[#D7141F]/40 bg-[#1F0D0F]/60 p-3 text-[12px] leading-relaxed text-[#FFB199]">
-          <b className="text-[#FFD2C4]">Robô desligado — sem ele não há QR, status nem envio.</b> O WhatsApp por QR precisa de um programa
-          sempre ligado (a Vercel não mantém conexões abertas).
-          <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-            <li>
-              <b>Teste:</b> no seu computador, rode <code className="rounded bg-black/40 px-1.5 py-0.5 text-[#ECE9E3]">npm run worker</code> e deixe aberto.
-            </li>
-            <li>
-              <b>Produção (24 h):</b> hospede o robô em um servidor com o <code className="rounded bg-black/40 px-1.5 py-0.5 text-[#ECE9E3]">Dockerfile.worker</code> — passo a passo em{' '}
-              <code className="rounded bg-black/40 px-1.5 py-0.5 text-[#ECE9E3]">docs/robo-24h.md</code>.
-            </li>
-          </ul>
-          <p className="mt-1.5 text-[11px] text-[#FFB199]/80">
-            Último sinal do robô: {session?.worker_seen_at ? fmtDateTime(session.worker_seen_at) : 'nunca'}
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleStartLocalWorker}
-              disabled={pending}
-              className="inline-flex items-center gap-1.5 rounded-[4px] bg-[#D7141F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#B5121B] disabled:opacity-40"
-            >
-              {pending ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-              Iniciar Robô no PC
-            </button>
-            <button
-              type="button"
-              onClick={copyWorkerCmd}
-              className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#2A2A2E] bg-black/50 px-3 py-1.5 font-mono text-[11px] text-[#CFCBC4] hover:border-[#D7141F] hover:text-white"
-            >
-              {copied ? <Check size={12} className="text-[#4ADE80]" /> : <Copy size={12} />}
-              Copiar comando
-            </button>
-          </div>
+          {apiError || 'O servidor do WhatsApp não respondeu.'} Sem ele não há QR, status nem envio — fale com quem administra o Undercut.
         </div>
       )}
-
-      <p className="mb-3 font-mono text-[11px] text-[#8E8A86]">
-        Status real: <b className="text-[#ECE9E3]">{workerOnline === false ? 'robô desligado' : STATUS_TEXT[st] ?? st}</b>
-        {workerOnline && session?.worker_seen_at ? ` · último sinal do robô ${fmtDateTime(session.worker_seen_at)}` : ''}
-      </p>
 
       <div className="grid gap-5 md:grid-cols-[320px_1fr]">
         <div className="flex min-h-[220px] items-center justify-center rounded-[6px] border border-dashed border-[#2A2A2E] bg-[#0B0B0C] p-3">
           {st === 'qr' && session?.qr_data_url ? (
-            <div className="flex flex-col items-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={session.qr_data_url} alt="QR code para vincular o WhatsApp" width={280} height={280} className="rounded bg-white p-2" />
-              <p className="mt-2 text-center text-[11px] text-[#8E8A86]">
-                Também exibido no terminal do <code>npm run worker</code>
-              </p>
-            </div>
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={session.qr_data_url} alt="QR code para vincular o WhatsApp" width={280} height={280} className="rounded bg-white p-2" />
           ) : linked ? (
             <div className="text-center">
               <ShieldCheck size={44} className="mx-auto text-[#4ADE80]" />
-              <p className="mt-2 text-[14px] font-semibold text-[#ECE9E3]">{session?.display_name || 'WhatsApp vinculado'}</p>
+              <p className="mt-2 text-[14px] font-semibold text-[#ECE9E3]">{session?.display_name || 'WhatsApp conectado'}</p>
               <p className="font-mono text-[12px] text-[#8E8A86]">{fmtPhone(session?.phone)}</p>
             </div>
-          ) : wants ? (
+          ) : pending || st === 'connecting' ? (
             <div className="text-center text-[12px] text-[#8E8A86]">
               <Loader2 size={28} className="mx-auto mb-2 animate-spin text-[#D7141F]" />
-              {st === 'connecting' ? 'QR lido — vinculando…' : 'Gerando QR code…'}
+              {st === 'connecting' ? 'Conectando…' : 'Gerando QR code…'}
             </div>
           ) : (
             <div className="text-center text-[12px] text-[#85817C]">
               <QrCode size={44} className="mx-auto mb-2 text-[#3A3A3F]" />
-              O QR code aparece aqui
+              Clique em “Gerar QR code”
             </div>
           )}
         </div>
@@ -515,43 +426,34 @@ export function WhatsAppCard({
         <div className="flex flex-col justify-between gap-4">
           {st === 'qr' ? (
             <ol className="list-decimal space-y-1.5 pl-5 text-[13px] text-[#CFCBC4]">
-              <li>Abra o WhatsApp no celular do número que vai disparar.</li>
+              <li>Abra o WhatsApp no celular do número que vai enviar.</li>
               <li>
                 Toque em <b>⋮ / Configurações → Aparelhos conectados → Conectar aparelho</b>.
               </li>
-              <li>Aponte a câmera para o QR code ao lado (ele se renova sozinho a cada ~20 s).</li>
+              <li>Aponte a câmera para o QR code ao lado. Se expirar, gere um novo.</li>
             </ol>
           ) : linked ? (
-            <div>
-              <FieldLabel>Status da sincronização</FieldLabel>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#1C1C1F]">
-                <div
-                  className={cn('h-full rounded-full transition-all', st === 'ready' ? 'bg-[#22C55E]' : 'bg-[#F59E0B]')}
-                  style={{ width: `${st === 'ready' ? 100 : Math.max(5, session?.sync_progress ?? 5)}%` }}
-                />
-              </div>
-              <p className="mt-2 text-[13px] text-[#ECE9E3]">
-                {st === 'ready' ? 'Sincronização concluída — pronto para enviar.' : session?.sync_detail || 'Sincronizando conversas…'}
-              </p>
-              <p className="mt-1 font-mono text-[11px] text-[#85817C]">Vinculado em {fmtDateTime(session?.connected_at ?? null)}</p>
+            <div className="text-[13px] text-[#ECE9E3]">
+              <p>Conectado e pronto para enviar.</p>
+              <p className="mt-1 font-mono text-[11px] text-[#85817C]">Conectado desde {fmtDateTime(session?.connected_at ?? null)}</p>
             </div>
           ) : (
             <p className="text-[13px] leading-relaxed text-[#8E8A86]">
-              Conexão <b className="text-[#ECE9E3]">não oficial</b>, igual ao WhatsApp Web: basta ler o QR code com o celular. Use um número
-              que você pode arriscar — o WhatsApp pode restringir números que enviam muitas mensagens para quem não os tem salvos.
+              Conexão <b className="text-[#ECE9E3]">não oficial</b>, igual ao WhatsApp Web: basta ler o QR code com o celular. Use um número que você pode
+              arriscar — o WhatsApp pode restringir números que enviam muitas mensagens para quem não os tem salvos.
             </p>
           )}
 
-          {session?.last_error && !linked && <p className="text-[12px] text-[#F0333D]">{session.last_error}</p>}
+          {session?.last_error && !linked && !offline && <p className="text-[12px] text-[#F0333D]">{session.last_error}</p>}
 
           <div className="flex flex-wrap gap-2">
-            {!wants ? (
-              <button type="button" onClick={() => request(true)} disabled={pending} className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')}>
-                <QrCode size={15} /> Conectar WhatsApp
+            {linked ? (
+              <button type="button" onClick={() => request(false)} disabled={pending} className={BTN_GHOST}>
+                <X size={13} /> Desconectar
               </button>
             ) : (
-              <button type="button" onClick={() => request(false)} disabled={pending} className={BTN_GHOST}>
-                <X size={13} /> {linked ? 'Desvincular' : 'Cancelar'}
+              <button type="button" onClick={() => request(true)} disabled={pending || checking || offline} className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')}>
+                {pending ? <Loader2 size={15} className="animate-spin" /> : <QrCode size={15} />} {st === 'qr' ? 'Gerar novo QR code' : 'Gerar QR code'}
               </button>
             )}
           </div>
@@ -838,7 +740,7 @@ function CampaignForm({
             </div>
           )}
           {!/sair/i.test(message) && message.trim() && (
-            <p className="text-[11px] text-[#FBBF24]">Dica: inclua “responda SAIR para não receber mais” — o robô respeita o pedido automaticamente (LGPD).</p>
+            <p className="text-[11px] text-[#FBBF24]">Dica: inclua “responda SAIR para não receber mais” — o Undercut respeita o pedido automaticamente (LGPD).</p>
           )}
         </div>
 
@@ -971,7 +873,7 @@ function CampaignList({ ws, campaigns, canManage, flash }: { ws: string; campaig
     start(async () => {
       const r = await triggerCampaignNowAction(ws, id)
       if (!r.ok) return flash(r.error)
-      flash('Disparo ativado! O robô iniciará os envios imediatamente.')
+      flash('Disparo ativado! Os envios começam agora (dentro da janela de horário).')
       router.refresh()
     })
   }

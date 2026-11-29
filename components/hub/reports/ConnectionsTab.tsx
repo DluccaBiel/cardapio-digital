@@ -41,7 +41,10 @@ type Props = {
   setSchedules: React.Dispatch<React.SetStateAction<ScheduleView[]>>
   settings: SettingsView
   session: WhatsappSession | null
+  /** Servidor do WhatsApp (Evolution) respondendo agora. null = ainda verificando. */
   workerOnline: boolean | null
+  apiError: string | null
+  onSession: (session: WhatsappSession | null, online: boolean) => void
   waiting: boolean
   onRequestGroups: () => void
   canWrite: boolean
@@ -73,17 +76,26 @@ export function ConnectionsTab(props: Props) {
   const { ws, accounts, groups, targets, setTargets, saveTarget, schedules, setSchedules, settings, session, canWrite, flash } = props
   const [busy, start] = useTransition()
 
-  const st = session?.status ?? 'disconnected'
+  // Status real: sem resposta do servidor do WhatsApp, não mostramos "conectado" de memória.
+  const apiOk = props.workerOnline === true
+  const st = apiOk ? (session?.status ?? 'disconnected') : 'disconnected'
   const linked = st === 'ready' || st === 'syncing'
-  const robotOk = props.workerOnline === true
-  const wantsConnect = session?.desired_state === 'connected'
 
   // ---- 1. WhatsApp -------------------------------------------------------------------------
   const generateQr = () =>
     start(async () => {
       const r = await whatsappConnectAction(ws, true)
       if (!r.ok) return flash(r.error)
-      flash(robotOk ? 'Gerando o QR code…' : 'Pedido enviado. Instale o robô no computador (instalar-robo.cmd, uma vez só) para o QR aparecer.')
+      props.onSession(r.session, r.workerOnline)
+      flash(r.session?.status === 'ready' ? 'Este WhatsApp já está conectado.' : 'QR code gerado — leia com o celular.')
+    })
+  const unlink = () =>
+    start(async () => {
+      if (!window.confirm('Desconectar este WhatsApp do Undercut? Os envios param até conectar de novo.')) return
+      const r = await whatsappConnectAction(ws, false)
+      if (!r.ok) return flash(r.error)
+      props.onSession(r.session, r.workerOnline)
+      flash('WhatsApp desconectado.')
     })
 
   // ---- 3. Vínculos (pendentes até você confirmar) -----------------------------------------
@@ -195,7 +207,7 @@ export function ConnectionsTab(props: Props) {
       const payload = composeReport(item.source, { mode: t.campaign_mode, selected: t.campaign_ids, show: settings.show })
       const r = await queueSendAction(ws, { items: [{ payload, message: reportMessage(payload) }], intervalMin: 20, intervalMax: 20 })
       if (!r.ok) return flash(r.error)
-      flash(`Teste na fila do robô — sai em instantes no grupo ${t.group_name ?? ''}.`)
+      flash(`Teste enviado para a fila — sai em instantes no grupo ${t.group_name ?? ''}.`)
     })
 
   const activeSchedules = schedules.filter((s) => s.active)
@@ -206,20 +218,27 @@ export function ConnectionsTab(props: Props) {
       <section className={CARD}>
         <StepTitle n={1} title="Conectar o WhatsApp" done={linked} />
         <div className="flex flex-wrap items-center gap-2">
-          <Chip ok={robotOk}>{robotOk ? 'Robô ligado' : 'Robô desligado'}</Chip>
-          <Chip ok={linked} warn={!linked && (st === 'qr' || st === 'connecting' || st === 'starting')}>
-            {linked ? `WhatsApp conectado${session?.phone ? ` · +${session.phone}` : ''}` : STATUS_LABEL[st] ?? 'Não conectado'}
-          </Chip>
+          {props.workerOnline === null ? (
+            <Chip warn>Verificando…</Chip>
+          ) : (
+            <Chip ok={linked} warn={!linked && apiOk && (st === 'qr' || st === 'connecting' || st === 'starting')}>
+              {!apiOk ? 'Sem resposta do servidor do WhatsApp' : linked ? `WhatsApp conectado${session?.phone ? ` · +${session.phone}` : ''}` : STATUS_LABEL[st] ?? 'Não conectado'}
+            </Chip>
+          )}
           {session?.display_name && linked && <span className="text-[12px] text-[#8E8A86]">{session.display_name}</span>}
-          {!linked && (
-            <button type="button" className={cn(BTN_PRIMARY, 'ml-auto')} disabled={!canWrite || busy || (wantsConnect && st === 'qr')} onClick={generateQr}>
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <QrCode size={14} />} Gerar QR code
+          {linked ? (
+            <button type="button" className={cn(BTN_GHOST, 'ml-auto')} disabled={!canWrite || busy} onClick={unlink}>
+              Desconectar
+            </button>
+          ) : (
+            <button type="button" className={cn(BTN_PRIMARY, 'ml-auto')} disabled={!canWrite || busy} onClick={generateQr}>
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <QrCode size={14} />} {st === 'qr' ? 'Gerar novo QR code' : 'Gerar QR code'}
             </button>
           )}
         </div>
-        {!robotOk && (
+        {props.workerOnline === false && (
           <p className="mt-3 rounded-[5px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-3 py-2 text-[12px] text-[#FBBF24]">
-            O robô precisa estar ligado para gerar o QR. Instalação única: no seu computador, dê dois cliques em <b>instalar-robo.cmd</b>. Depois disso ele liga sozinho com o Windows, sem janela nem terminal.
+            {props.apiError ?? 'O servidor do WhatsApp não respondeu.'} Sem ele não há QR, status nem envio — fale com quem administra o Undercut.
           </p>
         )}
         {!linked && st === 'qr' && session?.qr_data_url && (
@@ -245,7 +264,7 @@ export function ConnectionsTab(props: Props) {
           <Chip ok={groups.length > 0} warn={props.waiting}>
             {props.waiting ? 'Lendo grupos…' : `${groups.length} grupo(s) lido(s)`}
           </Chip>
-          <button type="button" className={BTN_PRIMARY} disabled={!canWrite || !linked || !robotOk || props.waiting} onClick={props.onRequestGroups}>
+          <button type="button" className={BTN_PRIMARY} disabled={!canWrite || !linked || props.waiting} onClick={props.onRequestGroups}>
             {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Sincronizar grupos
           </button>
           {!linked && <span className="text-[12px] text-[#85817C]">Disponível depois de conectar o WhatsApp.</span>}
@@ -355,7 +374,7 @@ export function ConnectionsTab(props: Props) {
       {/* 4. Agendar + testar */}
       <section className={CARD}>
         <StepTitle n={4} title="Quando enviar o relatório" done={activeSchedules.length > 0} />
-        <p className="mb-3 text-[12px] text-[#8E8A86]">Na hora marcada, o robô envia o relatório dos últimos 7 dias no grupo de cada cliente escolhido, um por vez.</p>
+        <p className="mb-3 text-[12px] text-[#8E8A86]">Na hora marcada, o Undercut envia o relatório dos últimos 7 dias no grupo de cada cliente escolhido, um por vez.</p>
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#85817C]">Dia</div>

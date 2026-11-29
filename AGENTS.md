@@ -173,6 +173,13 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Envio: o painel coloca em `reports` (`status = agendado`) com horários escalonados (intervalo aleatório; mínimo 20 s; presets 1–3 min / 2–5 min / 30–90 s). O **robô** (`apps/whatsapp-worker/src/reports.mjs`) lê os grupos (`groupFetchAllParticipating` → `whatsapp_groups`, quando o painel pede e a cada 6 h), executa agendamentos vencidos chamando `POST /api/v1/reports/run` e envia cada relatório no grupo (imagem PNG de `/api/v1/reports/{id}/card` + legenda). Ritmo compartilhado com Disparos/SDR.
 - Migration: `20261122120000_reports_whatsapp.sql` (grupos, alvos, modelo, agendamentos, histórico; `ad_accounts` ganha `unique (workspace_id, id)`).
 
+## 📡 WhatsApp via Evolution API (desde 29/11/2026 — substitui o robô em Relatórios e Disparos)
+
+- O painel não depende mais do robô local para **Relatórios** e **Disparos**: fala por HTTP com uma **Evolution API** hospedada 24 h fora da Vercel (`EVOLUTION_API_URL`, `EVOLUTION_API_KEY` — só servidor). Guia: `docs/whatsapp-evolution.md`.
+- **Gerar QR code** cria a instância (`undercut-<ws>`) e mostra o QR na hora; status é consultado AGORA (sem resposta → "Sem resposta", nunca "conectado" do banco); grupos só ao clicar em **Sincronizar grupos**.
+- Envio: `lib/whatsapp/dispatch.ts` (agendamentos + fila de relatórios + disparos, reservas atômicas, ≥ 20 s entre mensagens). Roda com a tela aberta (a cada 30 s) e por `/api/cron/whatsapp` (agendador externo a cada 1 min com `Authorization: Bearer $CRON_SECRET` — Vercel Hobby só tem cron diário; NÃO pôr cron por minuto no `vercel.json`, o deploy falha). Webhook: `/api/whatsapp/webhook?token=` (QR, conexão, opt-out "SAIR").
+- Sem migration: `worker_seen_at` = "última verificação real no servidor do WhatsApp". SDR WhatsApp ainda usa o robô.
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.

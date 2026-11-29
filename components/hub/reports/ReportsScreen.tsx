@@ -27,7 +27,6 @@ import {
 } from 'lucide-react'
 import {
   deleteScheduleAction,
-  groupsAction,
   historyAction,
   markSentAction,
   previewAction,
@@ -39,8 +38,9 @@ import {
   saveTargetAction,
   setReportStatusAction,
   toggleScheduleAction,
+  whatsappTickAction,
 } from '@/app/a/[ws]/relatorios/actions'
-import { whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
+import { whatsappConnectAction, whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
 import type { WhatsappSession } from '@/lib/db/disparos'
 import { KIND_LABEL } from '@/lib/reports/blocks'
 import { composeReport, headline, int, money, PERIOD_KEYS, PERIOD_LABEL, reportMessage, type PeriodKey, type ReportPayload, type ReportSource, type Show } from '@/lib/reports/format'
@@ -122,13 +122,19 @@ export function ReportsScreen({
   }, [])
   const [tab, setTab] = useState<Tab>('conexoes')
 
-  // ---- WhatsApp: status real (robô) + grupos -------------------------------------------
+  // ---- WhatsApp: status real (servidor do WhatsApp, consultado agora) + grupos ------------------
   const [session, setSession] = useState<WhatsappSession | null>(initialSession)
+  /** Servidor do WhatsApp respondeu (null = verificando). Sem resposta, nada aparece como "conectado". */
   const [workerOnline, setWorkerOnline] = useState<boolean | null>(null)
-  const connecting = session?.desired_state === 'connected' && session?.status !== 'ready'
+  const [apiError, setApiError] = useState<string | null>(null)
+  const pendingLink = workerOnline === true && (session?.status === 'qr' || session?.status === 'connecting')
   const [groups, setGroups] = useState<GroupView[]>(data.groups)
   const [groupsSyncedAt, setGroupsSyncedAt] = useState<string | null>(data.groupsSyncedAt)
-  const [groupsRequestedAt, setGroupsRequestedAt] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  const onSession = useCallback((s: WhatsappSession | null, online: boolean) => {
+    setSession(s)
+    setWorkerOnline(online)
+  }, [])
   useEffect(() => {
     if (!canManageWhatsapp) return
     let alive = true
@@ -137,52 +143,30 @@ export function ReportsScreen({
       if (!alive || !r || !r.ok) return
       setSession(r.session)
       setWorkerOnline(r.workerOnline)
+      setApiError(r.apiError)
     }
     tick()
-    const id = window.setInterval(tick, connecting ? 1500 : 4000)
+    // QR na tela: confere a cada 2 s para mostrar "conectado" assim que o celular ler.
+    const id = window.setInterval(tick, pendingLink ? 2000 : 8000)
     return () => {
       alive = false
       window.clearInterval(id)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ws, canManageWhatsapp, connecting])
-  const waiting = Boolean(groupsRequestedAt && (!groupsSyncedAt || Date.parse(groupsRequestedAt) > Date.parse(groupsSyncedAt)))
-  const ready = session?.status === 'ready'
-  // Grupos do número conectado (em Disparos ou aqui): o robô lê sozinho ao conectar; a tela acompanha.
-  useEffect(() => {
-    let alive = true
-    const tick = async () => {
-      const r = await groupsAction(ws).catch(() => null)
-      if (!alive || !r || !r.ok) return
+  }, [ws, canManageWhatsapp, pendingLink])
+  const ready = workerOnline === true && session?.status === 'ready'
+  // Grupos: só são lidos quando você clica em "Sincronizar grupos" (depois de conectar).
+  const requestGroups = useCallback(async () => {
+    setWaiting(true)
+    try {
+      const r = await requestGroupsSyncAction(ws)
+      if (!r.ok) return flash(r.error)
       setGroups(r.groups)
       setGroupsSyncedAt(r.syncedAt)
-      setGroupsRequestedAt(r.requestedAt)
+      flash(`${r.groups.length} grupo(s) lido(s) do WhatsApp.`)
+    } finally {
+      setWaiting(false)
     }
-    tick()
-    const id = window.setInterval(tick, waiting || (ready && groups.length === 0) ? 3000 : 20000)
-    return () => {
-      alive = false
-      window.clearInterval(id)
-    }
-  }, [ws, waiting, ready, groups.length])
-  const requestGroups = useCallback(
-    async (quiet = false) => {
-      const r = await requestGroupsSyncAction(ws)
-      if (!r.ok) return quiet ? undefined : flash(r.error)
-      setGroupsRequestedAt(new Date().toISOString())
-      if (!quiet) flash('Pedido enviado ao robô — os grupos aparecem em instantes.')
-    },
-    [ws, flash],
-  )
-  // Acabou de conectar (ou ainda sem grupos): pede a leitura uma vez, sem clique.
-  const autoAsked = useRef(false)
-  useEffect(() => {
-    if (!ready || !canManageWhatsapp || !canWrite || autoAsked.current) return
-    if (groups.length === 0 || !groupsSyncedAt) {
-      autoAsked.current = true
-      requestGroups(true)
-    }
-  }, [ready, canManageWhatsapp, canWrite, groups.length, groupsSyncedAt, requestGroups])
+  }, [ws, flash])
 
   // ---- Modelo (blocos, período, intervalo) ----------------------------------------------
   const [settings, setSettings] = useState<SettingsView>(data.settings)
@@ -288,6 +272,24 @@ export function ReportsScreen({
     const id = window.setInterval(refreshHistory, 8000)
     return () => window.clearInterval(id)
   }, [live, refreshHistory])
+  // Com a tela aberta, a própria tela empurra a fila (relatórios agendados e na fila saem no horário).
+  useEffect(() => {
+    if (!canWrite) return
+    let alive = true
+    let busy = false
+    const tick = async () => {
+      if (busy) return
+      busy = true
+      const r = await whatsappTickAction(ws).catch(() => null)
+      busy = false
+      if (alive && r?.ok && r.sent > 0) refreshHistory()
+    }
+    const id = window.setInterval(tick, 30_000)
+    return () => {
+      alive = false
+      window.clearInterval(id)
+    }
+  }, [ws, canWrite, refreshHistory])
 
   const [schedules, setSchedules] = useState<ScheduleView[]>(data.schedules)
 
@@ -327,8 +329,9 @@ export function ReportsScreen({
         ws={ws}
         canManage={canManageWhatsapp}
         session={session}
-        setSession={setSession}
+        onSession={onSession}
         workerOnline={workerOnline}
+        apiError={apiError}
         groups={groups}
         linkedTo={(jid) =>
           data.accounts
@@ -376,7 +379,7 @@ export function ReportsScreen({
           settings={settings}
           onHistory={(row) => setHistory((h) => [row, ...h.filter((x) => x.id !== row.id)])}
           refreshHistory={refreshHistory}
-          linked={session?.status === 'ready' || session?.status === 'syncing'}
+          linked={ready}
           flash={flash}
         />
       )}
@@ -393,6 +396,8 @@ export function ReportsScreen({
           settings={settings}
           session={session}
           workerOnline={workerOnline}
+          apiError={apiError}
+          onSession={onSession}
           waiting={waiting}
           onRequestGroups={() => requestGroups()}
           canWrite={canWrite}
@@ -410,7 +415,11 @@ export function ReportsScreen({
           schedules={schedules}
           setSchedules={setSchedules}
           settings={settings}
-          whatsapp={data.whatsapp}
+          whatsapp={
+            workerOnline === null
+              ? data.whatsapp
+              : { status: workerOnline ? (session?.status ?? 'disconnected') : 'disconnected', workerOnline, phone: session?.phone ?? null }
+          }
           canWrite={canWrite}
           flash={flash}
         />
@@ -430,8 +439,10 @@ function WhatsappBar(props: {
   canManage: boolean
   canWrite: boolean
   session: WhatsappSession | null
-  setSession: React.Dispatch<React.SetStateAction<WhatsappSession | null>>
+  onSession: (session: WhatsappSession | null, online: boolean) => void
+  /** Servidor do WhatsApp respondendo agora (null = verificando). */
   workerOnline: boolean | null
+  apiError: string | null
   groups: GroupView[]
   linkedTo: (jid: string) => string[]
   groupsSyncedAt: string | null
@@ -440,15 +451,31 @@ function WhatsappBar(props: {
   flash: (t: string) => void
 }) {
   const { session, workerOnline } = props
-  const st = session?.status ?? 'disconnected'
+  const checking = workerOnline === null
+  const offline = workerOnline === false
+  // Status real: sem resposta do servidor, nunca mostramos o "conectado" guardado no banco.
+  const st = workerOnline ? (session?.status ?? 'disconnected') : 'disconnected'
   const ready = st === 'ready'
-  const linked = ready || st === 'syncing'
   const [open, setOpen] = useState(false)
   const [showGroups, setShowGroups] = useState(false)
   const [q, setQ] = useState('')
+  const [connecting, startConnect] = useTransition()
   useEffect(() => {
     if (ready) setOpen(false)
   }, [ready])
+  useEffect(() => {
+    if (st === 'qr') setOpen(true)
+  }, [st])
+
+  // Um clique: gera o QR real na hora e abre o painel da conexão.
+  const connect = () =>
+    startConnect(async () => {
+      setOpen(true)
+      const r = await whatsappConnectAction(props.ws, true)
+      if (!r.ok) return props.flash(r.error)
+      props.onSession(r.session, r.workerOnline)
+      props.flash(r.session?.status === 'ready' ? 'Este WhatsApp já está conectado.' : 'QR code gerado — leia com o celular.')
+    })
 
   const groupList = (
     <section className={cn(CARD, 'mb-5')}>
@@ -460,7 +487,11 @@ function WhatsappBar(props: {
       </div>
       {props.groups.length === 0 ? (
         <p className="text-[12px] text-[#8E8A86]">
-          {props.waiting ? 'O robô está lendo os grupos do número conectado…' : 'Nenhum grupo ainda. Conecte o WhatsApp (aqui ou em Disparos) com o robô ligado — os grupos aparecem sozinhos.'}
+          {props.waiting
+            ? 'Lendo os grupos do número conectado…'
+            : ready
+              ? 'Nenhum grupo lido ainda. Clique em "Sincronizar grupos" para ler os grupos deste número.'
+              : 'Conecte o WhatsApp e depois clique em "Sincronizar grupos".'}
         </p>
       ) : (
         <ul className="grid max-h-[320px] gap-1 overflow-y-auto md:grid-cols-2">
@@ -505,39 +536,63 @@ function WhatsappBar(props: {
           <Smartphone size={18} className="text-[#D7141F]" />
           <div>
             <p className="text-[13px] font-semibold text-[#ECE9E3]">
-              {linked ? `${session?.display_name || 'WhatsApp'} · ${session?.phone ? `+${session.phone}` : ''}` : 'WhatsApp não conectado'}
+              {ready ? `${session?.display_name || 'WhatsApp'}${session?.phone ? ` · +${session.phone}` : ''}` : 'WhatsApp não conectado'}
             </p>
             <p className="text-[11px] text-[#8E8A86]">
-              {ready
-                ? props.waiting && props.groups.length === 0
-                  ? 'Lendo os grupos do número…'
-                  : `${props.groups.length} grupo(s) · atualizados ${props.groupsSyncedAt ? fmtDateTime(props.groupsSyncedAt) : 'ainda não'}`
-                : st === 'syncing'
-                  ? session?.sync_detail || 'Sincronizando conversas…'
-                  : st === 'qr'
-                    ? 'Aguardando a leitura do QR code'
-                    : session?.last_error || 'Conecte para listar os grupos e enviar os relatórios'}
+              {checking
+                ? 'Verificando o status real…'
+                : offline
+                  ? props.apiError || 'O servidor do WhatsApp não respondeu.'
+                  : ready
+                    ? props.waiting
+                      ? 'Lendo os grupos do número…'
+                      : props.groupsSyncedAt
+                        ? `${props.groups.length} grupo(s) · lidos em ${fmtDateTime(props.groupsSyncedAt)}`
+                        : 'Conectado — clique em "Sincronizar grupos" para ler os grupos'
+                    : st === 'qr'
+                      ? 'QR code na tela — leia com o celular'
+                      : st === 'connecting'
+                        ? 'Conectando…'
+                        : session?.last_error || 'Conecte para listar os grupos e enviar os relatórios'}
             </p>
           </div>
-          {ready ? <Pill tone="green">Pronto</Pill> : linked ? <Pill tone="amber">Sincronizando</Pill> : session?.desired_state === 'connected' ? <Pill tone="amber">Conectando</Pill> : <Pill>Desconectado</Pill>}
-          {workerOnline === false && <Pill tone="red">Robô desligado</Pill>}
-          {workerOnline && <Pill tone="green">Robô online</Pill>}
+          {checking ? (
+            <Pill>Verificando</Pill>
+          ) : offline ? (
+            <Pill tone="red">Sem resposta</Pill>
+          ) : ready ? (
+            <Pill tone="green">Conectado</Pill>
+          ) : st === 'qr' ? (
+            <Pill tone="amber">Aguardando QR</Pill>
+          ) : st === 'connecting' ? (
+            <Pill tone="amber">Conectando</Pill>
+          ) : (
+            <Pill>Desconectado</Pill>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={BTN_GHOST} onClick={() => setShowGroups((v) => !v)}>
             <Users size={13} /> {showGroups ? 'Ocultar grupos' : `Grupos (${props.groups.length})`}
           </button>
           {ready && props.canWrite && (
-            <button type="button" className={BTN_GHOST} onClick={props.onRequestGroups} disabled={props.waiting || !workerOnline}>
-              {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {props.waiting ? 'Lendo grupos…' : 'Atualizar grupos'}
+            <button type="button" className={BTN_GHOST} onClick={props.onRequestGroups} disabled={props.waiting}>
+              {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {props.waiting ? 'Lendo grupos…' : 'Sincronizar grupos'}
             </button>
           )}
-          <button type="button" className={ready ? BTN_GHOST : cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={() => setOpen((v) => !v)}>
-            {open ? <X size={13} /> : <Smartphone size={13} />} {open ? 'Fechar' : linked ? 'Ver conexão' : 'Conectar WhatsApp'}
-          </button>
+          {ready || open ? (
+            <button type="button" className={BTN_GHOST} onClick={() => setOpen((v) => !v)}>
+              {open ? <X size={13} /> : <Smartphone size={13} />} {open ? 'Fechar' : 'Ver conexão'}
+            </button>
+          ) : (
+            <button type="button" className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={connect} disabled={connecting || checking}>
+              {connecting ? <Loader2 size={13} className="animate-spin" /> : <Smartphone size={13} />} Conectar WhatsApp
+            </button>
+          )}
         </div>
       </section>
-      {open && <WhatsAppCard ws={props.ws} session={session} setSession={props.setSession} workerOnline={workerOnline} flash={props.flash} />}
+      {open && (
+        <WhatsAppCard ws={props.ws} session={session} onSession={props.onSession} workerOnline={workerOnline} apiError={props.apiError} flash={props.flash} />
+      )}
       {showGroups && groupList}
     </>
   )
@@ -838,7 +893,7 @@ function Detail({ g, accountId }: { g: GenProps; accountId: string }) {
       const r = await queueSendAction(g.ws, { items: [{ payload, message }], intervalMin: 20, intervalMax: 20 })
       if (!r.ok) return g.flash(r.error)
       await g.refreshHistory()
-      g.flash(`Na fila do robô — sai em instantes no grupo ${t.group_name ?? ''}.`)
+      g.flash(`Na fila — sai em instantes no grupo ${t.group_name ?? ''}.`)
     })
 
   return (
@@ -1036,7 +1091,7 @@ function DispatchBar({ g }: { g: GenProps }) {
       g.setChecked(new Set())
       await g.refreshHistory()
       g.flash(
-        `${r.queued} relatório(s) na fila: de ${fmtTime(r.firstAt)} até ~${fmtTime(r.lastAt)}.${r.skipped.length ? ` Sem grupo: ${r.skipped.join(', ')}.` : ''}${g.linked ? '' : ' Conecte o WhatsApp para o robô enviar.'}`,
+        `${r.queued} relatório(s) na fila: de ${fmtTime(r.firstAt)} até ~${fmtTime(r.lastAt)}.${r.skipped.length ? ` Sem grupo: ${r.skipped.join(', ')}.` : ''}${g.linked ? '' : ' Conecte o WhatsApp para os envios saírem.'}`,
       )
     })
 
@@ -1158,7 +1213,7 @@ function HistoryTab({ ws, rows, canWrite, refresh, flash }: { ws: string; rows: 
                     </button>
                   )}
                   {canWrite && ['falhou', 'cancelado', 'rascunho'].includes(r.status) && r.group_name && (
-                    <button type="button" className={BTN_GHOST} disabled={busy} onClick={() => act(() => setReportStatusAction(ws, r.id, 'retry'), 'Na fila do robô.')}>
+                    <button type="button" className={BTN_GHOST} disabled={busy} onClick={() => act(() => setReportStatusAction(ws, r.id, 'retry'), 'De volta na fila de envio.')}>
                       <RotateCcw size={12} /> {r.status === 'rascunho' ? 'Enviar' : 'Reenviar'}
                     </button>
                   )}
@@ -1256,7 +1311,7 @@ function SchedulesTab({
           )}
         </div>
         <p className="text-[12px] text-[#8E8A86]">
-          No dia e hora marcados o robô pede ao Undercut os números da Meta (por padrão, os <b className="text-[#CFCBC4]">últimos 7 dias</b>), gera o relatório
+          No dia e hora marcados o Undercut busca os números da Meta (por padrão, os <b className="text-[#CFCBC4]">últimos 7 dias</b>), gera o relatório
           de cada cliente e envia no <b className="text-[#CFCBC4]">grupo de WhatsApp</b> vinculado a ele, um por vez, com o intervalo escolhido.
         </p>
         <div
@@ -1269,14 +1324,11 @@ function SchedulesTab({
         >
           <span>
             {!whatsapp.workerOnline
-              ? 'Robô desligado — os relatórios agendados NÃO serão enviados até o robô ligar.'
+              ? 'O servidor do WhatsApp não respondeu — os relatórios agendados ficam na fila até ele voltar.'
               : whatsapp.status === 'ready' || whatsapp.status === 'syncing'
-                ? `WhatsApp conectado${whatsapp.phone ? ` (${whatsapp.phone})` : ''} — os envios agendados sairão de verdade.`
-                : 'Robô ligado, mas o WhatsApp não está conectado — conecte pelo QR code.'}
+                ? `WhatsApp conectado${whatsapp.phone ? ` (+${whatsapp.phone})` : ''} — os envios agendados sairão de verdade.`
+                : 'WhatsApp não conectado — conecte pelo QR code na aba Conexões.'}
           </span>
-          <a href={`/a/${ws}/disparos`} className="font-semibold underline underline-offset-2 hover:text-white">
-            Conectar / ver status
-          </a>
         </div>
       </section>
 
