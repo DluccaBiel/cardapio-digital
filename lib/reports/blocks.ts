@@ -288,6 +288,7 @@ export function safeAdLink(url: string | null | undefined): string | null {
 
 /** Criativo como a Graph API devolve (`creative{…}` do anúncio). */
 export type RawCreative = {
+  id?: string
   thumbnail_url?: string
   image_url?: string
   object_type?: string
@@ -319,22 +320,9 @@ export function creativeInfo(cr: RawCreative | null | undefined, previewLink?: s
   return { format, thumbnail, link }
 }
 
-/** Id do vídeo do criativo (para buscar a capa em tamanho grande), se houver. */
-export function creativeVideoId(cr: RawCreative | null | undefined): string | null {
-  const id = cr?.video_id ?? cr?.object_story_spec?.video_data?.video_id ?? cr?.asset_feed_spec?.videos?.[0]?.video_id ?? null
-  return id && /^\d+$/.test(id) ? id : null
-}
 
 /** A imagem escolhida é só a miniatura pequena (thumbnail_url) — vale buscar uma maior. */
 export function isSmallThumb(cr: RawCreative | null | undefined, chosen: string | null): boolean {
   return Boolean(chosen && cr?.thumbnail_url && chosen === cr.thumbnail_url)
 }
 
-/** Maior capa entre as miniaturas de um vídeo (prefere a marcada como preferida). */
-export function bestVideoThumb(list: { uri?: string; width?: number; height?: number; is_preferred?: boolean }[] | null | undefined): string | null {
-  const ok = (list ?? []).filter((t) => safeAdImage(t.uri))
-  if (!ok.length) return null
-  const pref = ok.find((t) => t.is_preferred)
-  const big = [...ok].sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0))[0]
-  return (pref && (pref.width ?? 0) >= 300 ? pref.uri : big?.uri) ?? null
-}

@@ -13,7 +13,7 @@
  * pronto por campanha). Ao juntar campanhas, só se somam resultados do MESMO tipo.
  */
 import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
-import { bestVideoThumb, classifyCampaign, creativeInfo, creativeVideoId, isSmallThumb, metricsOf, resultOf, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
+import { classifyCampaign, creativeInfo, isSmallThumb, metricsOf, resultOf, safeAdImage, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
 
 export * from '../reports/blocks'
 
@@ -113,9 +113,9 @@ export async function fetchAccountReport(
     // quando um dos anúncios não podia ser lido, e aí nenhum criativo aparecia.
     // Três níveis: completo → básico (formato + imagem) → só a imagem. Um campo recusado não derruba o resto.
     const TIERS = [
-      'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}',
-      'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id}',
-      'creative{thumbnail_url,image_url}',
+      'preview_shareable_link,creative{id,thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}',
+      'preview_shareable_link,creative{id,thumbnail_url,image_url,object_type,video_id}',
+      'creative{id,thumbnail_url,image_url}',
     ]
     await Promise.all(
       ranked.map(async (a) => {
@@ -129,16 +129,17 @@ export async function fetchAccountReport(
             a.thumbnail = info.thumbnail
             a.format = fields === TIERS[2] ? null : info.format
             a.link = info.link
-            // Vídeo só com a miniatura de 64 px: busca a capa grande no próprio vídeo (melhor esforço).
-            const videoId = creativeVideoId(ad.creative)
-            if (videoId && isSmallThumb(ad.creative, a.thumbnail)) {
+            // Só a miniatura de 64 px: pede a miniatura direto no CRIATIVO com o tamanho desejado — lida a partir
+            // do anúncio a Meta ignora thumbnail_width; no nó do criativo ela respeita (vale para vídeo e estático).
+            const creativeId = ad.creative?.id
+            if (creativeId && /^\d+$/.test(creativeId) && isSmallThumb(ad.creative, a.thumbnail)) {
               try {
-                const v = await graphGet<{ thumbnails?: { data?: { uri?: string; width?: number; height?: number; is_preferred?: boolean }[] } }>(
-                  `${G()}/${videoId}?${authParams(token, { fields: 'thumbnails{uri,width,height,is_preferred}' })}`,
+                const c = await graphGet<{ thumbnail_url?: string }>(
+                  `${G()}/${creativeId}?${authParams(token, { fields: 'thumbnail_url', thumbnail_width: '1080', thumbnail_height: '1080' })}`,
                 )
-                a.thumbnail = bestVideoThumb(v.thumbnails?.data) ?? a.thumbnail
+                a.thumbnail = safeAdImage(c.thumbnail_url) ?? a.thumbnail
               } catch {
-                // sem acesso ao vídeo: fica a miniatura
+                // segue com a miniatura
               }
             }
             return
