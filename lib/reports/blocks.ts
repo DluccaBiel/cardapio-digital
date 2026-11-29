@@ -241,4 +241,79 @@ export function buildBlocks(campaigns: CampaignResult[], mode: 'merged' | 'separ
 }
 
 export type Range = { since: string; until: string }
-export type TopAd = { id: string; name: string; campaignId: string; kind: Kind; spend: number; result: number; thumbnail: string | null }
+/** Formato do criativo: vídeo, imagem estática ou carrossel. */
+export type AdFormat = 'video' | 'image' | 'carousel'
+export type TopAd = {
+  id: string
+  name: string
+  campaignId: string
+  kind: Kind
+  spend: number
+  result: number
+  /** Imagem real do criativo (quadro do vídeo, se for vídeo). */
+  thumbnail: string | null
+  /** Ausente em relatórios salvos antes de 29/11/2026. */
+  format?: AdFormat | null
+  /** Link para ver o anúncio de verdade (prévia da Meta, post do Instagram/Facebook). */
+  link?: string | null
+}
+
+export const AD_FORMAT_LABEL: Record<AdFormat, { short: string; long: string; emoji: string }> = {
+  video: { short: 'VÍDEO', long: 'Vídeo', emoji: '🎬' },
+  image: { short: 'ESTÁTICO', long: 'Imagem estática', emoji: '🖼️' },
+  carousel: { short: 'CARROSSEL', long: 'Carrossel', emoji: '🎠' },
+}
+
+/** Só imagens HTTPS dos servidores da Meta (evita buscar URL arbitrária no servidor). */
+export function safeAdImage(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && /(^|\.)(fbcdn\.net|facebook\.com|fbsbx\.com|cdninstagram\.com)$/.test(u.hostname) ? url : null
+  } catch {
+    return null
+  }
+}
+
+/** Só links HTTPS do Facebook/Instagram (vão no texto enviado ao cliente). */
+export function safeAdLink(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && /(^|\.)(fb\.me|facebook\.com|instagram\.com|fb\.com)$/.test(u.hostname) ? url : null
+  } catch {
+    return null
+  }
+}
+
+/** Criativo como a Graph API devolve (`creative{…}` do anúncio). */
+export type RawCreative = {
+  thumbnail_url?: string
+  image_url?: string
+  object_type?: string
+  video_id?: string
+  instagram_permalink_url?: string
+  effective_object_story_id?: string
+  object_story_spec?: {
+    video_data?: { video_id?: string; image_url?: string }
+    link_data?: { picture?: string; child_attachments?: unknown[] }
+  }
+  asset_feed_spec?: { videos?: { video_id?: string; thumbnail_url?: string }[]; images?: { url?: string }[] }
+}
+
+/** Formato (vídeo/estático/carrossel), imagem real e link para ver o anúncio. Puro (testado). */
+export function creativeInfo(cr: RawCreative | null | undefined, previewLink?: string | null): { format: AdFormat | null; thumbnail: string | null; link: string | null } {
+  if (!cr) return { format: null, thumbnail: null, link: safeAdLink(previewLink) }
+  const spec = cr.object_story_spec
+  const feed = cr.asset_feed_spec
+  const isVideo = Boolean(cr.video_id || spec?.video_data?.video_id || feed?.videos?.length || cr.object_type === 'VIDEO')
+  const isCarousel = !isVideo && (spec?.link_data?.child_attachments?.length ?? 0) > 1
+  const format: AdFormat = isVideo ? 'video' : isCarousel ? 'carousel' : 'image'
+  // thumbnail_url já vem no tamanho pedido (ex.: 600 px) — para vídeo é o quadro do vídeo.
+  const thumbnail = isVideo
+    ? (safeAdImage(cr.thumbnail_url) ?? safeAdImage(spec?.video_data?.image_url) ?? safeAdImage(feed?.videos?.[0]?.thumbnail_url) ?? safeAdImage(cr.image_url))
+    : (safeAdImage(cr.thumbnail_url) ?? safeAdImage(cr.image_url) ?? safeAdImage(spec?.link_data?.picture) ?? safeAdImage(feed?.images?.[0]?.url))
+  const story = cr.effective_object_story_id && /^[0-9_]+$/.test(cr.effective_object_story_id) ? `https://www.facebook.com/${cr.effective_object_story_id}` : null
+  const link = safeAdLink(previewLink) ?? safeAdLink(cr.instagram_permalink_url) ?? safeAdLink(story)
+  return { format, thumbnail, link }
+}

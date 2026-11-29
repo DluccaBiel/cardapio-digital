@@ -13,7 +13,7 @@
  * pronto por campanha). Ao juntar campanhas, só se somam resultados do MESMO tipo.
  */
 import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
-import { classifyCampaign, metricsOf, resultOf, type CampaignResult, type Range, type Raw, type TopAd } from '../reports/blocks'
+import { classifyCampaign, creativeInfo, metricsOf, resultOf, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
 
 export * from '../reports/blocks'
 
@@ -112,19 +112,40 @@ export async function fetchAccountReport(
   const ranked = adIns
     .map((a) => {
       const kind = kindOf.get(a.campaign_id ?? '') ?? 'other'
-      return { id: a.ad_id ?? '', name: (a.ad_name ?? 'Anúncio').slice(0, 80), campaignId: a.campaign_id ?? '', kind, spend: Number(a.spend ?? 0) || 0, result: resultOf(kind, a).result, thumbnail: null as string | null }
+      return { id: a.ad_id ?? '', name: (a.ad_name ?? 'Anúncio').slice(0, 80), campaignId: a.campaign_id ?? '', kind, spend: Number(a.spend ?? 0) || 0, result: resultOf(kind, a).result, thumbnail: null, format: null, link: null } as TopAd
     })
     .filter((a) => a.id && (a.spend > 0 || a.result > 0))
     .sort((x, y) => y.result - x.result || y.spend - x.spend)
     .slice(0, 3)
   if (ranked.length) {
+    const ids = ranked.map((a) => a.id).join(',')
     try {
-      const thumbs = await graphGet<Record<string, { creative?: { thumbnail_url?: string; image_url?: string } }>>(
-        `${G()}/?${authParams(token, { ids: ranked.map((a) => a.id).join(','), fields: 'creative{thumbnail_url,image_url}', thumbnail_width: '320', thumbnail_height: '320' })}`,
+      // Criativo completo: formato (vídeo/estático/carrossel), imagem real em 600 px e link para ver o anúncio.
+      const full = await graphGet<Record<string, { creative?: RawCreative; preview_shareable_link?: string }>>(
+        `${G()}/?${authParams(token, {
+          ids,
+          fields:
+            'preview_shareable_link,creative{thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}',
+          thumbnail_width: '600',
+          thumbnail_height: '600',
+        })}`,
       )
-      for (const a of ranked) a.thumbnail = safeImage(thumbs[a.id]?.creative?.thumbnail_url) ?? safeImage(thumbs[a.id]?.creative?.image_url)
+      for (const a of ranked) {
+        const info = creativeInfo(full[a.id]?.creative, full[a.id]?.preview_shareable_link)
+        a.thumbnail = info.thumbnail
+        a.format = info.format
+        a.link = info.link
+      }
     } catch {
-      // sem miniatura: o card mostra só o nome
+      try {
+        // Plano B (campos mínimos): ao menos a imagem.
+        const thumbs = await graphGet<Record<string, { creative?: { thumbnail_url?: string; image_url?: string } }>>(
+          `${G()}/?${authParams(token, { ids, fields: 'creative{thumbnail_url,image_url}', thumbnail_width: '600', thumbnail_height: '600' })}`,
+        )
+        for (const a of ranked) a.thumbnail = safeImage(thumbs[a.id]?.creative?.thumbnail_url) ?? safeImage(thumbs[a.id]?.creative?.image_url)
+      } catch {
+        // sem miniatura: o card mostra só o nome
+      }
     }
   }
   const acc = account.data?.[0]
