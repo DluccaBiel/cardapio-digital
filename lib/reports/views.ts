@@ -40,10 +40,7 @@ export type SettingsView = { show: Show; period: PeriodKey; compare: boolean; in
 
 export type ReportsData = {
   ready: boolean
-  /** Só as contas acompanhadas (Contas de Anúncio → acompanhar); as demais ficam ocultas. */
   accounts: AccountView[]
-  /** Quantas contas Meta conectadas ficaram ocultas por não serem acompanhadas. */
-  hiddenAccounts: number
   targets: TargetView[]
   groups: GroupView[]
   groupsSyncedAt: string | null
@@ -65,13 +62,12 @@ export async function loadReportsData(db: SupabaseClient, workspaceId: string): 
     db.from('reports').select('id, title, period_since, period_until, status, group_name, scheduled_at, sent_at, error, created_at, message, schedule_id').eq('workspace_id', workspaceId).order('created_at', { ascending: false }).limit(100),
     db.from('whatsapp_sessions').select('groups_synced_at, status, worker_seen_at, phone').eq('workspace_id', workspaceId).maybeSingle(),
   ])
-  const all: AccountView[] = ((acc.data ?? []) as any[]).map((a) => {
+  const accounts: AccountView[] = ((acc.data ?? []) as any[]).map((a) => {
     const c = Array.isArray(a.clients) ? a.clients[0] : a.clients
     return { id: a.id, name: a.name, externalId: a.external_account_id, clientName: c?.name ?? null, status: a.status ?? null, watched: Boolean(a.is_watched) }
   })
-  // Só os clientes acompanhados aparecem para vincular grupo/gerar; os outros ficam ocultos.
-  const accounts = all.filter((a) => a.watched)
-  accounts.sort((x, y) => (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
+  // Acompanhadas primeiro; depois por cliente/nome.
+  accounts.sort((x, y) => Number(y.watched) - Number(x.watched) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
   const s = st.data
   const settings: SettingsView = s
     ? {
@@ -85,7 +81,6 @@ export async function loadReportsData(db: SupabaseClient, workspaceId: string): 
   return {
     ready: !tg.error && !hi.error,
     accounts,
-    hiddenAccounts: all.length - accounts.length,
     targets: (tg.data ?? []) as TargetView[],
     groups: (gr.data ?? []) as GroupView[],
     groupsSyncedAt: (se.data as { groups_synced_at?: string | null } | null)?.groups_synced_at ?? null,

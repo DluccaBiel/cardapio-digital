@@ -587,19 +587,9 @@ function Generator(g: GenProps) {
   if (data.accounts.length === 0) {
     return (
       <section className={CARD}>
-        {data.hiddenAccounts > 0 ? (
-          <p className="text-[13px] text-[#8E8A86]">
-            Nenhum cliente acompanhado. Só os clientes que você acompanha aparecem aqui para vincular o grupo do WhatsApp — marque-os em{' '}
-            <a className="font-semibold text-[#ECE9E3] underline hover:text-white" href={`/a/${g.ws}/contas`}>
-              Contas de Anúncio
-            </a>{' '}
-            ({data.hiddenAccounts} conta(s) oculta(s)).
-          </p>
-        ) : (
-          <p className="text-[13px] text-[#8E8A86]">
-            Nenhuma conta de anúncio da Meta conectada. Conecte o Facebook em <b>Configurações → Integrações</b> e sincronize as contas.
-          </p>
-        )}
+        <p className="text-[13px] text-[#8E8A86]">
+          Nenhuma conta de anúncio da Meta conectada. Conecte o Facebook em <b>Configurações → Integrações</b> e sincronize as contas.
+        </p>
       </section>
     )
   }
@@ -640,10 +630,7 @@ function Generator(g: GenProps) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
         <section className={cn(CARD, 'p-0 md:p-0')}>
           <div className="flex items-center justify-between border-b border-[#222225] px-4 py-3">
-            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">
-              {data.accounts.length} cliente(s) acompanhado(s)
-              {data.hiddenAccounts > 0 && <span className="normal-case tracking-normal text-[#5F5B57]"> · {data.hiddenAccounts} oculto(s)</span>}
-            </p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">{data.accounts.length} conta(s) conectada(s)</p>
             {g.canWrite && (
               <button type="button" className="text-[12px] font-semibold text-[#CFCBC4] hover:text-white" onClick={toggleAll}>
                 Selecionar todos com grupo
@@ -652,7 +639,7 @@ function Generator(g: GenProps) {
           </div>
           <ul className="divide-y divide-[#1C1C1F]">
             {shown.map((a) => (
-              <AccountRow key={a.id} g={g} accountId={a.id} title={a.clientName ?? a.name} subtitle={a.clientName ? a.name : a.externalId} />
+              <AccountRow key={a.id} g={g} accountId={a.id} title={a.clientName ?? a.name} subtitle={a.clientName ? a.name : a.externalId} watched={a.watched} />
             ))}
           </ul>
         </section>
@@ -665,7 +652,7 @@ function Generator(g: GenProps) {
   )
 }
 
-function AccountRow({ g, accountId, title, subtitle }: { g: GenProps; accountId: string; title: string; subtitle: string }) {
+function AccountRow({ g, accountId, title, subtitle, watched }: { g: GenProps; accountId: string; title: string; subtitle: string; watched: boolean }) {
   const p = g.previews.get(accountId)
   const t = g.targetOf(accountId)
   const payload = g.payloadOf(accountId)
@@ -696,7 +683,7 @@ function AccountRow({ g, accountId, title, subtitle }: { g: GenProps; accountId:
         )}
         <button type="button" onClick={() => g.setFocus(accountId)} className="min-w-[180px] flex-1 text-left">
           <p className="flex items-center gap-2 text-[14px] font-semibold text-[#ECE9E3]">
-            {title}
+            {title} {watched && <span className="rounded bg-[#D7141F]/15 px-1.5 font-mono text-[9px] uppercase text-[#F0333D]">acompanhada</span>}
           </p>
           <p className="font-mono text-[11px] text-[#85817C]">{subtitle}</p>
           <p className="mt-1 text-[12px]">
