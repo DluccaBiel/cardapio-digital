@@ -13,7 +13,7 @@
  * pronto por campanha). Ao juntar campanhas, só se somam resultados do MESMO tipo.
  */
 import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
-import { classifyCampaign, creativeInfo, metricsOf, resultOf, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
+import { bestVideoThumb, classifyCampaign, creativeInfo, creativeVideoId, isSmallThumb, metricsOf, resultOf, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
 
 export * from '../reports/blocks'
 
@@ -129,6 +129,18 @@ export async function fetchAccountReport(
             a.thumbnail = info.thumbnail
             a.format = fields === TIERS[2] ? null : info.format
             a.link = info.link
+            // Vídeo só com a miniatura de 64 px: busca a capa grande no próprio vídeo (melhor esforço).
+            const videoId = creativeVideoId(ad.creative)
+            if (videoId && isSmallThumb(ad.creative, a.thumbnail)) {
+              try {
+                const v = await graphGet<{ thumbnails?: { data?: { uri?: string; width?: number; height?: number; is_preferred?: boolean }[] } }>(
+                  `${G()}/${videoId}?${authParams(token, { fields: 'thumbnails{uri,width,height,is_preferred}' })}`,
+                )
+                a.thumbnail = bestVideoThumb(v.thumbnails?.data) ?? a.thumbnail
+              } catch {
+                // sem acesso ao vídeo: fica a miniatura
+              }
+            }
             return
           } catch {
             // tenta o próximo nível com menos campos

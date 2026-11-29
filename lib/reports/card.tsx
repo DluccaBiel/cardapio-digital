@@ -26,7 +26,7 @@ async function inlineImage(url: string | null): Promise<string | null> {
     const type = res.headers.get('content-type') ?? ''
     if (!res.ok || !/^image\/(jpeg|png|webp|gif)/.test(type)) return null
     const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length > 1_500_000) return null
+    if (buf.length > 4_000_000) return null // imagem original do criativo pode passar de 1,5 MB
     return `data:${type.split(';')[0]};base64,${buf.toString('base64')}`
   } catch {
     return null
