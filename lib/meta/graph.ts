@@ -221,7 +221,7 @@ export async function graphGet<T = any>(url: string): Promise<T> {
   if (!res.ok || json?.error) {
     const e = json?.error ?? {}
     const code = Number(e.code) || res.status
-    console.error('[meta] erro da Graph API', { path: safePath(url), status: res.status, code, subcode: e.error_subcode, type: e.type })
+    console.error('[meta] erro da Graph API', { path: safePath(url), status: res.status, code, subcode: e.error_subcode, type: e.type, msg: String(e.message ?? '').replace(/access_token=[^&\s]+/g, 'access_token=…').slice(0, 160) })
     const hint =
       code === 190 ? 'Acesso ao Facebook expirado ou revogado — reconecte em Configurações → Integrações.'
       : code === 200 || code === 10 ? 'Sem permissão neste portfólio/conta (precisa de ads_read e business_management e acesso às contas no Gerenciador de Negócios).'
