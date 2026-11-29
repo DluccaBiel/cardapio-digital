@@ -9,7 +9,9 @@
 # Deixe esta janela aberta. Fechar = túnel cai = o Undercut perde o WhatsApp até rodar de novo.
 # A cada execução o endereço do túnel muda, por isso o script reconfigura a Vercel sempre.
 
-$ErrorActionPreference = 'Stop'
+# 'Continue': no PowerShell 5, programas que escrevem na saída de erro (ex.: o cabeçalho da CLI da Vercel)
+# virariam falha com 'Stop'. Cada etapa confere o código de saída ($LASTEXITCODE) e para com throw.
+$ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Resolve-Path (Join-Path $here '..\..')
 Set-Location $root
@@ -46,7 +48,7 @@ docker compose -f (Join-Path $here 'docker-compose.yml') --env-file $envFile up 
 if ($LASTEXITCODE -ne 0) { throw 'docker compose falhou — veja a mensagem acima.' }
 $ok = $false
 for ($i = 0; $i -lt 60; $i++) {
-  try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18080/' -TimeoutSec 3 | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 3 }
+  try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18080/' -TimeoutSec 3 -ErrorAction Stop | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 3 }
 }
 if (-not $ok) { throw 'A Evolution API não respondeu em 3 min. Rode: docker compose -f infra\evolution-local\docker-compose.yml logs evolution' }
 Write-Host 'Evolution API no ar em http://127.0.0.1:18080' -ForegroundColor Green
