@@ -14,10 +14,13 @@ export default function Login() {
 
   const supabase = createClient()
 
-  // Acesso por chave fica escondido: abre com /login?adm=1 ou clicando 5x na versão.
+  // No localhost (prévia local), abre direto no acesso por chave — não há e-mail/senha a usar aqui.
+  // No link público fica o login normal; a chave segue acessível por /login?adm=1 ou clicando 5x na versão.
   const [taps, setTaps] = useState(0)
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('adm') === '1') setMode('chave')
+    const host = window.location.hostname
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost')
+    if (isLocal || new URLSearchParams(window.location.search).get('adm') === '1') setMode('chave')
   }, [])
   useEffect(() => { if (taps >= 5) { setMode('chave'); setTaps(0) } }, [taps])
 
