@@ -157,6 +157,7 @@ export function ReportsScreen({
   // Grupos: só são lidos quando você clica em "Sincronizar grupos" (depois de conectar).
   const requestGroups = useCallback(async () => {
     setWaiting(true)
+    flash('Lendo os grupos do WhatsApp — com muitos grupos leva até 1 minuto.')
     try {
       const r = await requestGroupsSyncAction(ws)
       if (!r.ok) return flash(r.error)

@@ -35,7 +35,7 @@ function errorText(json: any): string | null {
   return typeof m === 'string' ? m.slice(0, 300) : null
 }
 
-async function call<T>(path: string, init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown } = {}): Promise<T> {
+async function call<T>(path: string, init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
   const cfg = evolutionConfig()
   if (!cfg) throw new EvolutionError('Servidor do WhatsApp não configurado (EVOLUTION_API_URL e EVOLUTION_API_KEY na Vercel).')
   let res: Response
@@ -44,10 +44,12 @@ async function call<T>(path: string, init: { method?: 'GET' | 'POST' | 'DELETE';
       method: init.method ?? 'GET',
       headers: { apikey: cfg.key, 'Content-Type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
       cache: 'no-store',
     })
-  } catch {
+  } catch (e) {
+    const name = (e as { name?: string })?.name
+    if (name === 'TimeoutError' || name === 'AbortError') throw new EvolutionError('O servidor do WhatsApp demorou demais para responder. Tente de novo em instantes.')
     throw new EvolutionError('Servidor do WhatsApp fora do ar ou inacessível.')
   }
   const text = await res.text()
@@ -120,8 +122,11 @@ export async function logout(name: string): Promise<void> {
 
 export type EvoGroup = { jid: string; name: string; participants: number }
 
+/** Com centenas de grupos a Evolution leva ~1 min (244 grupos ≈ 54 s): limite próprio, abaixo dos 100 s do túnel. */
+const GROUPS_TIMEOUT_MS = 95_000
+
 export async function fetchGroups(name: string): Promise<EvoGroup[]> {
-  const r = await call<any>(`/group/fetchAllGroups/${enc(name)}?getParticipants=false`)
+  const r = await call<any>(`/group/fetchAllGroups/${enc(name)}?getParticipants=false`, { timeoutMs: GROUPS_TIMEOUT_MS })
   const arr: any[] = Array.isArray(r) ? r : (r?.groups ?? [])
   return arr
     .filter((g) => typeof g?.id === 'string' && /@g\.us$/.test(g.id))
