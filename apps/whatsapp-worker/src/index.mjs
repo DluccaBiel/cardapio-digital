@@ -210,6 +210,7 @@ async function start() {
           last_error: null,
         })
         log(`Vinculado (${phone}). Sincronizando…`)
+        reports.onLinked() // grupos do WhatsApp já aparecem no painel (Relatórios)
         clearTimeout(readyTimer)
         readyTimer = setTimeout(markReady, 90_000) // fallback se o WhatsApp não avisar o fim
       }
@@ -408,7 +409,7 @@ const sdr = createSdr({
   onInboundForAi: (lead) => ai.onInbound(lead), // a IA responde pelo Undercut (servidor)
 })
 // Relatórios nos grupos do WhatsApp (grupos, disparo automático e fila de envio) — ver reports.mjs
-const reports = createReports({ db, WS, log, getSock: () => sock, isReady: () => status === 'ready', hub: ai.hub ?? null, pace })
+const reports = createReports({ db, WS, log, getSock: () => sock, isReady: () => status === 'ready', isLinked: () => status === 'ready' || status === 'syncing', hub: ai.hub ?? null, pace })
 
 // ---------------------------------------------------------------------------
 // Pesquisas do agente de prospecção (fila prospect_searches)
@@ -548,6 +549,8 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     log('Encerrando… (a sessão continua salva; ao abrir de novo reconecta sem QR)')
     sock?.end?.(undefined)
-    process.exit(0)
+    // Painel passa a mostrar "robô desligado" na hora, em vez de esperar o ponto vencer.
+    const bye = setStatus({ worker_seen_at: null }).catch(() => {})
+    Promise.race([bye, new Promise((r) => setTimeout(r, 1500))]).finally(() => process.exit(0))
   })
 }

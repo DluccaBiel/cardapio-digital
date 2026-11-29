@@ -40,7 +40,7 @@ import {
   setReportStatusAction,
   toggleScheduleAction,
 } from '@/app/a/[ws]/relatorios/actions'
-import { whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
+import { whatsappConnectAction, whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
 import type { WhatsappSession } from '@/lib/db/disparos'
 import { KIND_LABEL } from '@/lib/reports/blocks'
 import { composeReport, headline, int, money, PERIOD_KEYS, PERIOD_LABEL, reportMessage, type PeriodKey, type ReportPayload, type ReportSource, type Show } from '@/lib/reports/format'
@@ -144,7 +144,7 @@ export function ReportsScreen({
     }
   }, [ws, canManageWhatsapp])
   const waiting = Boolean(groupsRequestedAt && (!groupsSyncedAt || Date.parse(groupsRequestedAt) > Date.parse(groupsSyncedAt)))
-  const ready = session?.status === 'ready'
+  const ready = workerOnline !== false && session?.status === 'ready'
   // Grupos do número conectado (em Disparos ou aqui): o robô lê sozinho ao conectar; a tela acompanha.
   useEffect(() => {
     let alive = true
@@ -171,15 +171,27 @@ export function ReportsScreen({
     },
     [ws, flash],
   )
-  // Acabou de conectar (ou ainda sem grupos): pede a leitura uma vez, sem clique.
+  // Pede a leitura dos grupos sem clique: ao vincular o número nesta tela (o robô também lê
+  // sozinho ao vincular) ou quando ainda não há grupos.
+  const linkedNow = workerOnline !== false && (session?.status === 'ready' || session?.status === 'syncing')
+  const wasLinked = useRef<boolean | null>(null)
+  const [justLinked, setJustLinked] = useState(false)
   const autoAsked = useRef(false)
   useEffect(() => {
-    if (!ready || !canManageWhatsapp || !canWrite || autoAsked.current) return
-    if (groups.length === 0 || !groupsSyncedAt) {
+    if (workerOnline === null) return // ainda sem o primeiro status real
+    if (wasLinked.current === false && linkedNow) {
+      setJustLinked(true)
+      autoAsked.current = false
+    }
+    wasLinked.current = linkedNow
+  }, [linkedNow, workerOnline])
+  useEffect(() => {
+    if (!linkedNow || !canManageWhatsapp || !canWrite || autoAsked.current) return
+    if (justLinked || groups.length === 0 || !groupsSyncedAt) {
       autoAsked.current = true
       requestGroups(true)
     }
-  }, [ready, canManageWhatsapp, canWrite, groups.length, groupsSyncedAt, requestGroups])
+  }, [linkedNow, justLinked, canManageWhatsapp, canWrite, groups.length, groupsSyncedAt, requestGroups])
 
   // ---- Modelo (blocos, período, intervalo) ----------------------------------------------
   const [settings, setSettings] = useState<SettingsView>(data.settings)
@@ -320,6 +332,7 @@ export function ReportsScreen({
         groupsSyncedAt={groupsSyncedAt}
         waiting={waiting}
         onRequestGroups={() => requestGroups()}
+        justLinked={justLinked}
         canWrite={canWrite}
         flash={flash}
       />
@@ -398,18 +411,44 @@ function WhatsappBar(props: {
   groupsSyncedAt: string | null
   waiting: boolean
   onRequestGroups: () => void
+  justLinked: boolean
   flash: (t: string) => void
 }) {
-  const { session, workerOnline } = props
-  const st = session?.status ?? 'disconnected'
+  const { session, workerOnline, setSession, flash } = props
+  // Robô desligado: o status do banco é o último que ele gravou — não é o real.
+  const offline = workerOnline === false
+  const st = offline ? 'disconnected' : (session?.status ?? 'disconnected')
   const ready = st === 'ready'
   const linked = ready || st === 'syncing'
+  const wants = session?.desired_state === 'connected'
   const [open, setOpen] = useState(false)
   const [showGroups, setShowGroups] = useState(false)
   const [q, setQ] = useState('')
+  const [connecting, startConnect] = useTransition()
   useEffect(() => {
     if (ready) setOpen(false)
   }, [ready])
+  // QR gerado (aqui ou em Disparos): mostra sem precisar de outro clique.
+  useEffect(() => {
+    if (st === 'qr') setOpen(true)
+  }, [st])
+  // Acabou de vincular: quando os grupos chegarem, abre a lista.
+  const groupsAfterLink = props.justLinked && props.groups.length > 0 && !props.waiting
+  useEffect(() => {
+    if (groupsAfterLink) setShowGroups(true)
+  }, [groupsAfterLink])
+
+  // Um clique: pede a conexão ao robô e já abre o painel do QR code.
+  const connect = () => {
+    setOpen(true)
+    if (wants && !offline) return
+    startConnect(async () => {
+      const r = await whatsappConnectAction(props.ws, true)
+      if (!r.ok) return flash(r.error)
+      setSession((s) => ({ ...(s ?? ({} as WhatsappSession)), desired_state: 'connected', last_error: null }))
+      if (!offline) flash('Gerando o QR code — leia com o celular em Aparelhos conectados.')
+    })
+  }
 
   const groupList = (
     <section className={cn(CARD, 'mb-5')}>
@@ -466,7 +505,7 @@ function WhatsappBar(props: {
           <Smartphone size={18} className="text-[#D7141F]" />
           <div>
             <p className="text-[13px] font-semibold text-[#ECE9E3]">
-              {linked ? `${session?.display_name || 'WhatsApp'} · ${session?.phone ? `+${session.phone}` : ''}` : 'WhatsApp não conectado'}
+              {linked ? `${session?.display_name || 'WhatsApp'}${session?.phone ? ` · +${session.phone}` : ''}` : 'WhatsApp não conectado'}
             </p>
             <p className="text-[11px] text-[#8E8A86]">
               {ready
@@ -475,12 +514,30 @@ function WhatsappBar(props: {
                   : `${props.groups.length} grupo(s) · atualizados ${props.groupsSyncedAt ? fmtDateTime(props.groupsSyncedAt) : 'ainda não'}`
                 : st === 'syncing'
                   ? session?.sync_detail || 'Sincronizando conversas…'
-                  : st === 'qr'
-                    ? 'Aguardando a leitura do QR code'
-                    : session?.last_error || 'Conecte para listar os grupos e enviar os relatórios'}
+                  : offline
+                    ? 'Robô desligado — status real indisponível. Ligue o robô (npm run worker) para conectar.'
+                    : st === 'qr'
+                      ? 'Aguardando a leitura do QR code'
+                      : st === 'connecting'
+                        ? 'QR lido — vinculando…'
+                        : wants
+                          ? 'Gerando o QR code…'
+                          : session?.last_error || 'Conecte para listar os grupos e enviar os relatórios'}
             </p>
           </div>
-          {ready ? <Pill tone="green">Pronto</Pill> : linked ? <Pill tone="amber">Sincronizando</Pill> : session?.desired_state === 'connected' ? <Pill tone="amber">Conectando</Pill> : <Pill>Desconectado</Pill>}
+          {offline ? (
+            <Pill tone="red">Sem conexão</Pill>
+          ) : ready ? (
+            <Pill tone="green">Pronto</Pill>
+          ) : linked ? (
+            <Pill tone="amber">Sincronizando</Pill>
+          ) : st === 'qr' ? (
+            <Pill tone="amber">Aguardando QR</Pill>
+          ) : wants ? (
+            <Pill tone="amber">Conectando</Pill>
+          ) : (
+            <Pill>Desconectado</Pill>
+          )}
           {workerOnline === false && <Pill tone="red">Robô desligado</Pill>}
           {workerOnline && <Pill tone="green">Robô online</Pill>}
         </div>
@@ -488,14 +545,20 @@ function WhatsappBar(props: {
           <button type="button" className={BTN_GHOST} onClick={() => setShowGroups((v) => !v)}>
             <Users size={13} /> {showGroups ? 'Ocultar grupos' : `Grupos (${props.groups.length})`}
           </button>
-          {ready && props.canWrite && (
+          {linked && props.canWrite && (
             <button type="button" className={BTN_GHOST} onClick={props.onRequestGroups} disabled={props.waiting || !workerOnline}>
               {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} {props.waiting ? 'Lendo grupos…' : 'Atualizar grupos'}
             </button>
           )}
-          <button type="button" className={ready ? BTN_GHOST : cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={() => setOpen((v) => !v)}>
-            {open ? <X size={13} /> : <Smartphone size={13} />} {open ? 'Fechar' : linked ? 'Ver conexão' : 'Conectar WhatsApp'}
-          </button>
+          {open || linked ? (
+            <button type="button" className={BTN_GHOST} onClick={() => setOpen((v) => !v)}>
+              {open ? <X size={13} /> : <Smartphone size={13} />} {open ? 'Fechar' : 'Ver conexão'}
+            </button>
+          ) : (
+            <button type="button" className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={connect} disabled={connecting}>
+              {connecting ? <Loader2 size={13} className="animate-spin" /> : <Smartphone size={13} />} Conectar WhatsApp
+            </button>
+          )}
         </div>
       </section>
       {open && <WhatsAppCard ws={props.ws} session={session} setSession={props.setSession} workerOnline={workerOnline} flash={props.flash} />}
@@ -548,9 +611,19 @@ function Generator(g: GenProps) {
   if (data.accounts.length === 0) {
     return (
       <section className={CARD}>
-        <p className="text-[13px] text-[#8E8A86]">
-          Nenhuma conta de anúncio da Meta conectada. Conecte o Facebook em <b>Configurações → Integrações</b> e sincronize as contas.
-        </p>
+        {data.hiddenAccounts > 0 ? (
+          <p className="text-[13px] text-[#8E8A86]">
+            Nenhum cliente acompanhado. Só os clientes que você acompanha aparecem aqui para vincular o grupo do WhatsApp — marque-os em{' '}
+            <a className="font-semibold text-[#ECE9E3] underline hover:text-white" href={`/a/${g.ws}/contas`}>
+              Contas de Anúncio
+            </a>{' '}
+            ({data.hiddenAccounts} conta(s) oculta(s)).
+          </p>
+        ) : (
+          <p className="text-[13px] text-[#8E8A86]">
+            Nenhuma conta de anúncio da Meta conectada. Conecte o Facebook em <b>Configurações → Integrações</b> e sincronize as contas.
+          </p>
+        )}
       </section>
     )
   }
@@ -591,7 +664,9 @@ function Generator(g: GenProps) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
         <section className={cn(CARD, 'p-0 md:p-0')}>
           <div className="flex items-center justify-between border-b border-[#222225] px-4 py-3">
-            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">{data.accounts.length} conta(s) conectada(s)</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">{data.accounts.length} cliente(s) acompanhado(s)
+              {data.hiddenAccounts > 0 && <span className="normal-case tracking-normal text-[#5F5B57]"> · {data.hiddenAccounts} oculto(s)</span>}
+            </p>
             {g.canWrite && (
               <button type="button" className="text-[12px] font-semibold text-[#CFCBC4] hover:text-white" onClick={toggleAll}>
                 Selecionar todos com grupo
@@ -600,7 +675,7 @@ function Generator(g: GenProps) {
           </div>
           <ul className="divide-y divide-[#1C1C1F]">
             {shown.map((a) => (
-              <AccountRow key={a.id} g={g} accountId={a.id} title={a.clientName ?? a.name} subtitle={a.clientName ? a.name : a.externalId} watched={a.watched} />
+              <AccountRow key={a.id} g={g} accountId={a.id} title={a.clientName ?? a.name} subtitle={a.clientName ? a.name : a.externalId} />
             ))}
           </ul>
         </section>
@@ -613,7 +688,7 @@ function Generator(g: GenProps) {
   )
 }
 
-function AccountRow({ g, accountId, title, subtitle, watched }: { g: GenProps; accountId: string; title: string; subtitle: string; watched: boolean }) {
+function AccountRow({ g, accountId, title, subtitle }: { g: GenProps; accountId: string; title: string; subtitle: string }) {
   const p = g.previews.get(accountId)
   const t = g.targetOf(accountId)
   const payload = g.payloadOf(accountId)
@@ -644,7 +719,7 @@ function AccountRow({ g, accountId, title, subtitle, watched }: { g: GenProps; a
         )}
         <button type="button" onClick={() => g.setFocus(accountId)} className="min-w-[180px] flex-1 text-left">
           <p className="flex items-center gap-2 text-[14px] font-semibold text-[#ECE9E3]">
-            {title} {watched && <span className="rounded bg-[#D7141F]/15 px-1.5 font-mono text-[9px] uppercase text-[#F0333D]">acompanhada</span>}
+            {title}
           </p>
           <p className="font-mono text-[11px] text-[#85817C]">{subtitle}</p>
           <p className="mt-1 text-[12px]">

@@ -388,7 +388,9 @@ export function WhatsAppCard({
   const [copied, setCopied] = useState(false)
 
   const wants = session?.desired_state === 'connected'
-  const st = session?.status ?? 'disconnected'
+  // Robô desligado: o status gravado no banco é o último que ele viu (pode estar velho) — não confiar.
+  const offline = workerOnline === false
+  const st = offline ? 'disconnected' : (session?.status ?? 'disconnected')
   const linked = st === 'syncing' || st === 'ready'
 
   const copyWorkerCmd = () => {
@@ -422,7 +424,7 @@ export function WhatsAppCard({
           <Smartphone size={18} className="text-[#D7141F]" /> Conexão do WhatsApp
         </h2>
         <div className="flex items-center gap-2">
-          {linked ? <Pill tone="green">Vinculado</Pill> : wants ? <Pill tone="amber">Conectando</Pill> : <Pill>Desconectado</Pill>}
+          {offline ? <Pill tone="red">Sem conexão</Pill> : linked ? <Pill tone="green">Vinculado</Pill> : st === 'qr' ? <Pill tone="amber">Aguardando QR</Pill> : wants ? <Pill tone="amber">Conectando</Pill> : <Pill>Desconectado</Pill>}
           {workerOnline === false && <Pill tone="red">Robô desligado</Pill>}
           {workerOnline && <Pill tone="green">Robô online</Pill>}
         </div>
@@ -473,6 +475,13 @@ export function WhatsAppCard({
               <p className="mt-2 text-[14px] font-semibold text-[#ECE9E3]">{session?.display_name || 'WhatsApp vinculado'}</p>
               <p className="font-mono text-[12px] text-[#8E8A86]">{fmtPhone(session?.phone)}</p>
             </div>
+          ) : wants && offline ? (
+            <div className="text-center text-[12px] text-[#FFB199]">
+              <QrCode size={44} className="mx-auto mb-2 text-[#3A3A3F]" />
+              O robô está desligado — ligue-o para gerar o QR code.
+              <br />
+              Ele aparece aqui sozinho assim que o robô responder.
+            </div>
           ) : wants ? (
             <div className="text-center text-[12px] text-[#8E8A86]">
               <Loader2 size={28} className="mx-auto mb-2 animate-spin text-[#D7141F]" />
@@ -516,7 +525,7 @@ export function WhatsAppCard({
             </p>
           )}
 
-          {session?.last_error && !linked && <p className="text-[12px] text-[#F0333D]">{session.last_error}</p>}
+          {session?.last_error && !linked && !offline && <p className="text-[12px] text-[#F0333D]">{session.last_error}</p>}
 
           <div className="flex flex-wrap gap-2">
             {!wants ? (

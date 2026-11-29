@@ -13,8 +13,9 @@ const MIN_GAP_MS = 20_000
 const STALE_SENDING_MS = 10 * 60_000
 const CAPTION_MAX = 1000
 
-export function createReports({ db, WS, log, getSock, isReady, hub, pace }) {
+export function createReports({ db, WS, log, getSock, isReady, isLinked = isReady, hub, pace }) {
   let lastGroups = 0
+  let forceGroupsAt = 0 // número recém-vinculado: lê os grupos sem esperar o fim da sincronização
   let lastSchedules = 0
   let sendingNow = false
 
@@ -40,7 +41,9 @@ export function createReports({ db, WS, log, getSock, isReady, hub, pace }) {
     const { data: s } = await db.from('whatsapp_sessions').select('groups_sync_requested_at, groups_synced_at').eq('workspace_id', WS).maybeSingle()
     const requested = s?.groups_sync_requested_at ? Date.parse(s.groups_sync_requested_at) : 0
     const synced = s?.groups_synced_at ? Date.parse(s.groups_synced_at) : 0
-    if (requested > synced || !synced || Date.now() - Math.max(synced, lastGroups) > GROUPS_EVERY_MS) {
+    const forced = forceGroupsAt && Date.now() >= forceGroupsAt
+    if (forced || requested > synced || !synced || Date.now() - Math.max(synced, lastGroups) > GROUPS_EVERY_MS) {
+      forceGroupsAt = 0
       await syncGroups().catch((e) => {
         lastGroups = Date.now() // não insiste a cada ciclo
         log('Relatórios: falha ao listar grupos —', e.message)
@@ -135,9 +138,10 @@ export function createReports({ db, WS, log, getSock, isReady, hub, pace }) {
   }
 
   async function tick() {
-    if (!getSock() || !isReady()) return
+    if (!getSock() || !isLinked()) return
     try {
-      await groupsTick()
+      await groupsTick() // já durante a sincronização: a lista de grupos não depende do histórico
+      if (!isReady()) return
       await schedulesTick()
       await sendTick()
     } catch (e) {
@@ -145,5 +149,10 @@ export function createReports({ db, WS, log, getSock, isReady, hub, pace }) {
     }
   }
 
-  return { tick }
+  /** Chamado quando o número acabou de vincular: puxa os grupos em seguida. */
+  function onLinked() {
+    forceGroupsAt = Date.now() + 3_000
+  }
+
+  return { tick, onLinked }
 }
