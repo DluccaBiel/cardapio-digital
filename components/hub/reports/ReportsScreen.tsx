@@ -36,6 +36,7 @@ import {
   saveScheduleAction,
   saveSettingsAction,
   saveTargetAction,
+  schedulesAction,
   setReportStatusAction,
   toggleScheduleAction,
   whatsappTickAction,
@@ -294,29 +295,46 @@ export function ReportsScreen({
   const live = history.some((h) => h.status === 'agendado' || h.status === 'enviando')
   useEffect(() => {
     if (!live) return
-    const id = window.setInterval(refreshHistory, 8000)
+    const id = window.setInterval(refreshHistory, 5000)
     return () => window.clearInterval(id)
   }, [live, refreshHistory])
-  // Com a tela aberta, a própria tela empurra a fila (relatórios agendados e na fila saem no horário).
-  useEffect(() => {
-    if (!canWrite) return
-    let alive = true
-    let busy = false
-    const tick = async () => {
-      if (busy) return
-      busy = true
-      const r = await whatsappTickAction(ws).catch(() => null)
-      busy = false
-      if (alive && r?.ok && r.sent > 0) refreshHistory()
-    }
-    const id = window.setInterval(tick, 30_000)
-    return () => {
-      alive = false
-      window.clearInterval(id)
-    }
-  }, [ws, canWrite, refreshHistory])
 
   const [schedules, setSchedules] = useState<ScheduleView[]>(data.schedules)
+  const refreshSchedules = useCallback(async () => {
+    const r = await schedulesAction(ws).catch(() => null)
+    if (r?.ok) setSchedules(r.schedules)
+  }, [ws])
+
+  // Com a tela aberta, a própria tela empurra a fila: roda os agendamentos vencidos e envia o que estiver na hora.
+  // A cada 15 s e também no horário exato do próximo agendamento; depois atualiza agendamentos e histórico.
+  const tickBusy = useRef(false)
+  const runTick = useCallback(async () => {
+    if (!canWrite || tickBusy.current) return
+    tickBusy.current = true
+    try {
+      await whatsappTickAction(ws).catch(() => null)
+    } finally {
+      tickBusy.current = false
+    }
+    await Promise.all([refreshHistory(), refreshSchedules()])
+  }, [ws, canWrite, refreshHistory, refreshSchedules])
+  useEffect(() => {
+    if (!canWrite) return
+    runTick()
+    const id = window.setInterval(runTick, 15_000)
+    return () => window.clearInterval(id)
+  }, [canWrite, runTick])
+  const nextDue = useMemo(() => {
+    const t = schedules.filter((s) => s.active && s.next_run_at).map((s) => Date.parse(s.next_run_at as string))
+    return t.length ? Math.min(...t) : null
+  }, [schedules])
+  useEffect(() => {
+    if (!nextDue) return
+    const ms = nextDue - Date.now() + 1500
+    if (ms > 3_600_000) return
+    const id = window.setTimeout(runTick, Math.max(0, ms))
+    return () => window.clearTimeout(id)
+  }, [nextDue, runTick])
 
   if (!data.ready) {
     return (
@@ -444,6 +462,7 @@ export function ReportsScreen({
           setTargets={setTargets}
           schedules={schedules}
           setSchedules={setSchedules}
+          history={history}
           settings={settings}
           whatsapp={
             workerOnline === null
@@ -1276,6 +1295,113 @@ function HistoryTab({ ws, rows, canWrite, refresh, flash }: { ws: string; rows: 
 // =============================================================================================
 type Draft = { id?: string; name: string; active: boolean; days: number[]; time: string; period: PeriodKey; compare: boolean; accountIds: string[]; intervalMin: number; intervalMax: number }
 
+/** "2 min 05 s", "1h 03min", "2d 4h" */
+function fmtCountdown(ms: number): string {
+  const t = Math.max(0, Math.round(ms / 1000))
+  const d = Math.floor(t / 86400)
+  const h = Math.floor((t % 86400) / 3600)
+  const m = Math.floor((t % 3600) / 60)
+  const s = t % 60
+  if (d) return `${d}d ${h}h`
+  if (h) return `${h}h ${String(m).padStart(2, '0')}min`
+  if (m) return `${m} min ${String(s).padStart(2, '0')} s`
+  return `${s} s`
+}
+
+/**
+ * Status real de um agendamento, ao vivo: aguardando (contagem regressiva) → chegou a hora (gerando)
+ * → enviando (X de N) → cada relatório enviado ✓ ou com erro ✗ (motivo).
+ */
+function ScheduleLiveStatus({ s, history, now, connected }: { s: ScheduleView; history: HistoryRow[]; now: number; connected: boolean }) {
+  const lastRun = s.last_run_at ? Date.parse(s.last_run_at) : null
+  const batch = lastRun
+    ? history
+        .filter((h) => h.schedule_id === s.id && Date.parse(h.created_at) >= lastRun - 60_000)
+        .sort((a, b) => Date.parse(a.scheduled_at ?? a.created_at) - Date.parse(b.scheduled_at ?? b.created_at))
+    : []
+  const pending = batch.filter((h) => h.status === 'agendado' || h.status === 'enviando')
+  const sent = batch.filter((h) => h.status === 'enviado').length
+  const failed = batch.filter((h) => h.status === 'falhou').length
+  const next = s.next_run_at ? Date.parse(s.next_run_at) : null
+  const due = s.active && next !== null && next <= now
+
+  let tone: 'wait' | 'busy' | 'ok' | 'bad' | 'off' = 'wait'
+  let head: string
+  if (!s.active) {
+    tone = 'off'
+    head = 'Pausado — não envia até você ativar.'
+  } else if (pending.length) {
+    tone = 'busy'
+    head = `Enviando… ${sent} de ${batch.length} enviado(s)${failed ? ` · ${failed} com erro` : ''}`
+  } else if (due) {
+    tone = connected ? 'busy' : 'bad'
+    head = connected ? 'Chegou a hora — buscando os números da Meta e montando os relatórios…' : 'Chegou a hora, mas o WhatsApp não está conectado — conecte para enviar.'
+  } else if (next) {
+    head = `Aguardando o horário de envio · envia em ${fmtCountdown(next - now)} (${fmtDateTime(s.next_run_at)})`
+  } else {
+    tone = 'bad'
+    head = 'Sem próxima data — confira os dias e o horário.'
+  }
+  const box = {
+    wait: 'border-[#2A2A2E] bg-[#0B0B0C] text-[#CFCBC4]',
+    busy: 'border-[#F59E0B]/35 bg-[#F59E0B]/[0.07] text-[#FBBF24]',
+    ok: 'border-[#16A34A]/40 bg-[#0F291E]/60 text-[#86EFAC]',
+    bad: 'border-[#D7141F]/40 bg-[#1F0D0F]/60 text-[#FFB199]',
+    off: 'border-[#2A2A2E] bg-[#0B0B0C] text-[#85817C]',
+  }[tone]
+
+  return (
+    <div className="mt-2 space-y-1.5" role="status" aria-live="polite">
+      <div className={cn('flex items-center gap-2 rounded-[5px] border px-3 py-2 text-[12px] font-semibold', box)}>
+        {tone === 'busy' ? <Loader2 size={13} className="shrink-0 animate-spin" /> : tone === 'wait' ? <CalendarClock size={13} className="shrink-0" /> : tone === 'bad' ? <AlertTriangle size={13} className="shrink-0" /> : <Pause size={13} className="shrink-0" />}
+        <span>{head}</span>
+      </div>
+
+      {batch.length > 0 && (
+        <div className="rounded-[5px] border border-[#1C1C1F] bg-[#0B0B0C] px-3 py-2">
+          <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-[#85817C]">
+            {pending.length ? 'Envio em andamento' : 'Último envio'} · {fmtDateTime(s.last_run_at)} · {sent} enviado(s){failed ? ` · ${failed} com erro` : ''}
+          </p>
+          <ul className="space-y-1">
+            {batch.map((h) => (
+              <li key={h.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[12px]">
+                <span className="min-w-0 truncate text-[#ECE9E3]">
+                  {h.title}
+                  {h.group_name ? <span className="text-[#85817C]"> → {h.group_name}</span> : null}
+                </span>
+                {h.status === 'enviado' ? (
+                  <span className="inline-flex items-center gap-1 text-[#4ADE80]">
+                    <CheckCheck size={12} /> enviado às {h.sent_at ? fmtTime(h.sent_at) : '—'}
+                  </span>
+                ) : h.status === 'falhou' ? (
+                  <span className="inline-flex items-center gap-1 text-[#F0333D]" title={h.error ?? ''}>
+                    <X size={12} /> erro: {h.error ?? 'falha no envio'}
+                  </span>
+                ) : h.status === 'enviando' ? (
+                  <span className="inline-flex items-center gap-1 text-[#FBBF24]">
+                    <Loader2 size={12} className="animate-spin" /> enviando…
+                  </span>
+                ) : h.status === 'agendado' ? (
+                  <span className="inline-flex items-center gap-1 text-[#FBBF24]">
+                    <Send size={12} />{' '}
+                    {h.scheduled_at && Date.parse(h.scheduled_at) > now ? `na fila · sai em ${fmtCountdown(Date.parse(h.scheduled_at) - now)}` : 'saindo agora…'}
+                  </span>
+                ) : (
+                  <span className="text-[#85817C]">{h.status}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {lastRun && batch.length === 0 && !pending.length && !due && (
+        <p className="font-mono text-[11px] text-[#85817C]">Última execução: {fmtDateTime(s.last_run_at)} — nenhum relatório gerado.</p>
+      )}
+      {s.last_error && <p className="text-[11px] text-[#FBBF24]">{s.last_error}</p>}
+    </div>
+  )
+}
+
 function SchedulesTab({
   ws,
   accounts,
@@ -1283,6 +1409,7 @@ function SchedulesTab({
   setTargets,
   schedules,
   setSchedules,
+  history,
   settings,
   whatsapp,
   canWrite,
@@ -1294,6 +1421,7 @@ function SchedulesTab({
   setTargets: React.Dispatch<React.SetStateAction<Map<string, TargetView>>>
   schedules: ScheduleView[]
   setSchedules: React.Dispatch<React.SetStateAction<ScheduleView[]>>
+  history: HistoryRow[]
   settings: SettingsView
   whatsapp: ReportsData['whatsapp']
   canWrite: boolean
@@ -1302,6 +1430,13 @@ function SchedulesTab({
   const blank: Draft = { name: 'Relatório semanal', active: true, days: [1], time: '09:00', period: '7d', compare: false, accountIds: [], intervalMin: settings.intervalMin, intervalMax: settings.intervalMax }
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, start] = useTransition()
+  // Relógio da contagem regressiva (status ao vivo de cada agendamento).
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  const connected = whatsapp.workerOnline && (whatsapp.status === 'ready' || whatsapp.status === 'syncing')
   const byTargetId = useMemo(() => new Map(Array.from(targets.values()).map((t) => [t.id, t])), [targets])
   const accName = (id: string) => {
     const a = accounts.find((x) => x.id === id)
@@ -1367,6 +1502,9 @@ function SchedulesTab({
               : whatsapp.status === 'ready' || whatsapp.status === 'syncing'
                 ? `WhatsApp conectado${whatsapp.phone ? ` (+${whatsapp.phone})` : ''} — os envios agendados sairão de verdade.`
                 : 'WhatsApp não conectado — conecte pelo QR code na aba Conexões.'}
+          </span>
+          <span className="w-full text-[11px] font-normal opacity-80">
+            O envio no horário acontece com o Undercut aberto em alguma aba de Relatórios. Para enviar com tudo fechado, configure o agendador externo (cron a cada 1 min).
           </span>
         </div>
       </section>
@@ -1489,10 +1627,7 @@ function SchedulesTab({
             <p className="mt-1 flex items-center gap-1 text-[12px] text-[#8E8A86]">
               <Users size={12} /> {s.target_ids.map((id) => accName(byTargetId.get(id)?.ad_account_id ?? '')).join(', ')}
             </p>
-            <p className="mt-1 font-mono text-[11px] text-[#85817C]">
-              Próximo: {fmtDateTime(s.next_run_at)} · último: {fmtDateTime(s.last_run_at)}
-            </p>
-            {s.last_error && <p className="mt-1 text-[11px] text-[#FBBF24]">{s.last_error}</p>}
+            <ScheduleLiveStatus s={s} history={history} now={now} connected={Boolean(connected)} />
           </div>
           {canWrite && (
             <div className="flex gap-1.5">

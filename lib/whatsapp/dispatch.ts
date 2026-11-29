@@ -205,7 +205,8 @@ export async function whatsappTick(db: SupabaseClient, ws: string, deadline: num
   // 1) Agendamentos de relatório vencidos → fila
   const { data: due } = await db.from('report_schedules').select('id').eq('workspace_id', ws).eq('active', true).lte('next_run_at', new Date().toISOString()).limit(3)
   for (const s of due ?? []) {
-    if (Date.now() > deadline - 30_000) break
+    // O primeiro vencido sempre roda; os seguintes só se ainda houver tempo (os demais ficam para o próximo ciclo).
+    if (out.schedules + out.errors.length > 0 && Date.now() > deadline) break
     const r = await runSchedule(db, ws, s.id as string, { type: 'system', id: null }).catch((e) => ({ action: 'error' as const, error: String(e?.message ?? e) }))
     if (r?.action === 'queued') out.schedules += 1
     if (r?.action === 'error') out.errors.push(r.error)

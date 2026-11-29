@@ -335,6 +335,15 @@ export async function saveScheduleAction(ws: string, input: unknown): Promise<{ 
   return { ok: true, schedule: data as ScheduleView, targets: targets as TargetView[] }
 }
 
+/** Agendamentos atualizados (próximo horário, última execução, erro) — a tela acompanha ao vivo. */
+export async function schedulesAction(ws: string): Promise<{ ok: true; schedules: ScheduleView[] } | Fail> {
+  const c = await ctx(ws)
+  if ('error' in c) return fail(c.error!)
+  const { data, error } = await c.db.from('report_schedules').select(SCHEDULE_FIELDS).eq('workspace_id', c.workspace.id).order('created_at')
+  if (error) return fail('Não consegui ler os agendamentos.')
+  return { ok: true, schedules: (data ?? []) as ScheduleView[] }
+}
+
 export async function toggleScheduleAction(ws: string, id: string, active: boolean): Promise<{ ok: true; schedule: ScheduleView } | Fail> {
   const c = await ctx(ws, true)
   if ('error' in c) return fail(c.error!)
