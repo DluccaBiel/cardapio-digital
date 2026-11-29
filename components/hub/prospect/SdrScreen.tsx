@@ -1,5 +1,6 @@
 'use client'
 
+import { DISPAROS_ENABLED } from '@/lib/features'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
@@ -327,6 +328,7 @@ export function SdrScreen({ ws, basePath, leads, initialProspectLeads, canManage
               </span>
             </div>
 
+            {DISPAROS_ENABLED && (
             <button
               type="button"
               disabled={selected.size === 0 || dispatchPending}
@@ -339,6 +341,7 @@ export function SdrScreen({ ws, basePath, leads, initialProspectLeads, canManage
               {dispatchPending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
               Enviar ao Disparo WhatsApp ({selected.size})
             </button>
+            )}
           </div>
 
           {/* Tabela de Empresas Encontradas */}
@@ -443,6 +446,7 @@ export function SdrScreen({ ws, basePath, leads, initialProspectLeads, canManage
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-right">
+                        {DISPAROS_ENABLED && (
                         <button
                           type="button"
                           onClick={() => {
@@ -453,6 +457,7 @@ export function SdrScreen({ ws, basePath, leads, initialProspectLeads, canManage
                         >
                           Disparar <ArrowRight size={11} />
                         </button>
+                        )}
                       </td>
                     </tr>
                   )
