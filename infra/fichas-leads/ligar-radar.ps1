@@ -45,7 +45,7 @@ $tick | npx vercel env add CRON_TICK_SECRET production *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Não consegui gravar na Vercel (rode "npx vercel login").' }
 
 Write-Step 'Gravando o segredo e o workspace no GitHub (importação mensal da Receita)'
-$tick | gh secret set RADAR_TICK_SECRET
+gh secret set RADAR_TICK_SECRET --body $tick  # --body: o pipe do PowerShell 5 acrescenta BOM
 if ($LASTEXITCODE -ne 0) { throw 'Não consegui gravar o segredo no GitHub (rode "gh auth login").' }
 gh variable set RADAR_WS --body $ws
 Write-Host 'Chaves gravadas (valores não exibidos).' -ForegroundColor Green
