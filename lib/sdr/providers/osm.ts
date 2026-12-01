@@ -39,7 +39,13 @@ const CATEGORY: Record<string, string> = {
   pastry: 'Confeitaria',
   butcher: 'Açougue',
   deli: 'Delicatessen',
+  // Odontologia (nicho saúde)
+  dentist: 'Clínica odontológica',
+  orthodontics: 'Ortodontia',
 }
+
+/** Nichos que a busca sabe varrer. */
+export type OsmNiche = 'food' | 'dental'
 
 export class ProspectError extends Error {}
 
@@ -88,7 +94,7 @@ function website(tags: Record<string, string>): string | null {
 }
 
 /** Converte a resposta do Overpass em leads (só com nome + telefone válido; sem duplicar telefone). */
-export function parseOverpass(json: { elements?: { type: string; id: number; tags?: Record<string, string> }[] }): FoodLead[] {
+export function parseOverpass(json: { elements?: { type: string; id: number; tags?: Record<string, string> }[] }, fallbackCategory = 'Alimentação'): FoodLead[] {
   const out = new Map<string, FoodLead>()
   for (const el of json.elements ?? []) {
     const tags = el.tags ?? {}
@@ -96,12 +102,12 @@ export function parseOverpass(json: { elements?: { type: string; id: number; tag
     if (!name) continue
     const phone = pickPhone(tags)
     if (!phone || out.has(phone)) continue
-    const kind = tags.amenity || tags.shop || ''
+    const kind = tags.amenity || tags.shop || tags.healthcare || ''
     out.set(phone, {
       external_id: `${el.type}/${el.id}`,
       name: name.slice(0, 200),
       phone,
-      category: CATEGORY[kind] ?? 'Alimentação',
+      category: CATEGORY[kind] ?? fallbackCategory,
       address: address(tags),
       website: website(tags),
     })
@@ -117,17 +123,42 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs: number): Pro
 
 export type CityArea = { areaId: number; label: string; viewbox: string }
 
+/** O Nominatim só entende o NOME do estado ("state=DF" não acha nada). */
+export const UF_NAME: Record<string, string> = {
+  AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal', ES: 'Espírito Santo',
+  GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais', PA: 'Pará', PB: 'Paraíba', PR: 'Paraná',
+  PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte', RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima',
+  SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins',
+}
+
+const plain = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+
+type GeoRow = { osm_type: string; osm_id: number; display_name: string; boundingbox?: string[] }
+
 /** Cidade → id de área do Overpass (3600000000 + id da relação OSM) + retângulo (viewbox do Nominatim). */
 export async function geocodeCity(city: string, uf?: string): Promise<CityArea> {
-  const qs = new URLSearchParams({ format: 'jsonv2', countrycodes: 'br', city, limit: '5', addressdetails: '0' })
-  if (uf) qs.set('state', uf)
-  let rows: { osm_type: string; osm_id: number; display_name: string; boundingbox?: string[] }[]
-  try {
-    rows = await fetchJson(`${NOMINATIM}?${qs}`, {}, 15_000)
-  } catch {
-    throw new ProspectError('Não consegui localizar a cidade agora (serviço de mapas indisponível). Tente de novo em instantes.')
+  const state = uf ? (UF_NAME[uf.toUpperCase()] ?? uf) : undefined
+  const ask = async (params: Record<string, string>): Promise<GeoRow[]> => {
+    const qs = new URLSearchParams({ format: 'jsonv2', countrycodes: 'br', limit: '5', addressdetails: '0', ...params })
+    try {
+      return await fetchJson(`${NOMINATIM}?${qs}`, {}, 15_000)
+    } catch {
+      throw new ProspectError('Não consegui localizar a cidade agora (serviço de mapas indisponível). Tente de novo em instantes.')
+    }
   }
-  const hit = rows.find((r) => r.osm_type === 'relation')
+  let rows = await ask(state ? { city, state } : { city })
+  let hit = rows.find((r) => r.osm_type === 'relation')
+  // Brasília é o próprio Distrito Federal no mapa (a "cidade" é só um ponto): a área é a do DF inteiro.
+  if (!hit && plain(city) === 'brasilia') {
+    await sleep(1100)
+    rows = await ask({ q: 'Distrito Federal' })
+    hit = rows.find((r) => r.osm_type === 'relation')
+  }
+  if (!hit && state) {
+    await sleep(1100)
+    rows = await ask({ q: `${city}, ${state}` })
+    hit = rows.find((r) => r.osm_type === 'relation')
+  }
   if (!hit) throw new ProspectError(`Cidade não encontrada: "${city}${uf ? `/${uf}` : ''}". Confira o nome e a UF.`)
   const [south, north, west, east] = hit.boundingbox ?? []
   return {
@@ -140,6 +171,19 @@ export async function geocodeCity(city: string, uf?: string): Promise<CityArea> 
 export function foodQuery(areaId: number, limit = 400, timeoutSeconds = 60): string {
   // Filtros de chave explícitos (um por chave de telefone) são bem mais leves que regex de chave.
   const kinds = ['["amenity"~"^(restaurant|fast_food|cafe|bar|pub|ice_cream|food_court)$"]', '["shop"~"^(bakery|confectionery|pastry|butcher|deli)$"]']
+  const phones = ['phone', 'contact:phone', 'mobile', 'contact:mobile', 'contact:whatsapp']
+  const lines = kinds.flatMap((k) => phones.map((p) => `  nwr${k}["${p}"]["name"](area.a);`))
+  return `[out:json][timeout:${timeoutSeconds}];
+area(id:${areaId})->.a;
+(
+${lines.join('\n')}
+);
+out tags ${limit};`
+}
+
+/** Dentistas: consultórios e clínicas odontológicas com telefone (amenity/healthcare = dentist). */
+export function dentalQuery(areaId: number, limit = 600, timeoutSeconds = 60): string {
+  const kinds = ['["amenity"="dentist"]', '["healthcare"="dentist"]', '["healthcare:speciality"~"dentist|dental|orthodontics"]']
   const phones = ['phone', 'contact:phone', 'mobile', 'contact:mobile', 'contact:whatsapp']
   const lines = kinds.flatMap((k) => phones.map((p) => `  nwr${k}["${p}"]["name"](area.a);`))
   return `[out:json][timeout:${timeoutSeconds}];
@@ -185,10 +229,19 @@ export function nominatimToElements(rows: NominatimPlace[]): { type: string; id:
   })
 }
 
-async function searchViaNominatim(city: string, area: CityArea, onProgress?: (detail: string) => void): Promise<FoodLead[]> {
+/** Frases especiais do Nominatim para dentistas. */
+export const NOMINATIM_DENTAL_PHRASES = ['dentists', 'dentist']
+
+async function searchViaNominatim(
+  city: string,
+  area: CityArea,
+  onProgress?: (detail: string) => void,
+  phrases: string[] = NOMINATIM_FOOD_PHRASES,
+  fallbackCategory = 'Alimentação',
+): Promise<FoodLead[]> {
   const rows: NominatimPlace[] = []
-  for (let i = 0; i < NOMINATIM_FOOD_PHRASES.length; i += 1) {
-    const phrase = NOMINATIM_FOOD_PHRASES[i]!
+  for (let i = 0; i < phrases.length; i += 1) {
+    const phrase = phrases[i]!
     const exclude: number[] = []
     for (let page = 0; page < NOMINATIM_MAX_PAGES; page += 1) {
       await sleep(1100) // política de uso: no máx. 1 requisição/s
@@ -214,9 +267,9 @@ async function searchViaNominatim(city: string, area: CityArea, onProgress?: (de
       exclude.push(...batch.map((b) => b.place_id))
       if (batch.length < 50) break
     }
-    onProgress?.(`Varrendo tipos de estabelecimento (${i + 1}/${NOMINATIM_FOOD_PHRASES.length})…`)
+    onProgress?.(`Varrendo tipos de estabelecimento (${i + 1}/${phrases.length})…`)
   }
-  return parseOverpass({ elements: nominatimToElements(rows) })
+  return parseOverpass({ elements: nominatimToElements(rows) }, fallbackCategory)
 }
 
 /**
@@ -227,23 +280,25 @@ async function searchViaNominatim(city: string, area: CityArea, onProgress?: (de
 export async function searchFoodBusinesses(
   city: string,
   uf?: string,
-  opts: { overpassBudgetMs?: number; onProgress?: (detail: string) => void } = {},
+  opts: { overpassBudgetMs?: number; onProgress?: (detail: string) => void; niche?: OsmNiche } = {},
 ): Promise<{ label: string; leads: FoodLead[]; source: 'overpass' | 'nominatim' }> {
+  const dental = opts.niche === 'dental'
+  const fallbackCategory = dental ? 'Clínica odontológica' : 'Alimentação'
   const area = await geocodeCity(city, uf)
   const deadline = Date.now() + (opts.overpassBudgetMs ?? 45_000)
-  const body = new URLSearchParams({ data: foodQuery(area.areaId) })
+  const body = new URLSearchParams({ data: dental ? dentalQuery(area.areaId) : foodQuery(area.areaId) })
   for (const url of OVERPASS) {
     const left = deadline - Date.now()
     if (left < 5000) break
     opts.onProgress?.(`Consultando a base de mapas (${new URL(url).host})…`)
     try {
       const json = await fetchJson(url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, Math.min(left, 40_000))
-      if (Array.isArray(json?.elements)) return { label: area.label, leads: parseOverpass(json), source: 'overpass' }
+      if (Array.isArray(json?.elements)) return { label: area.label, leads: parseOverpass(json, fallbackCategory), source: 'overpass' }
     } catch {
       // tenta o próximo espelho
     }
   }
   opts.onProgress?.('Base principal ocupada — usando a busca por tipo de estabelecimento…')
-  const leads = await searchViaNominatim(city, area, opts.onProgress)
+  const leads = await searchViaNominatim(city, area, opts.onProgress, dental ? NOMINATIM_DENTAL_PHRASES : NOMINATIM_FOOD_PHRASES, fallbackCategory)
   return { label: area.label, leads, source: 'nominatim' }
 }
