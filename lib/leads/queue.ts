@@ -68,12 +68,15 @@ export function inWindow(cfg: Pick<LeadsConfig, 'days' | 'start' | 'end'>, now =
   return cfg.days.includes(p.dow) && p.time >= cfg.start && p.time < cfg.end
 }
 
-/** Espaço entre fichas para o limite caber na janela (ex.: 8 h / 30 = 16 min), mínimo 3 min. */
+/**
+ * Espaço entre fichas para o limite caber na janela: 85% de (janela ÷ limite) — o relógio bate de 5 em 5 min,
+ * então 8 h / 30 = 16 min vira 13,6 min e as fichas saem a cada ~15 min (30 no dia). Mínimo 3 min.
+ */
 export function spacingMs(cfg: Pick<LeadsConfig, 'start' | 'end' | 'dailyLimit'>): number {
   const [sh, sm] = cfg.start.split(':').map(Number)
   const [eh, em] = cfg.end.split(':').map(Number)
   const minutes = Math.max(30, (eh! * 60 + em!) - (sh! * 60 + sm!))
-  return Math.max(3 * 60_000, Math.floor((minutes * 60_000) / Math.max(1, cfg.dailyLimit)))
+  return Math.max(3 * 60_000, Math.floor((minutes * 60_000 * 0.85) / Math.max(1, cfg.dailyLimit)))
 }
 
 const digits = (s: string | null | undefined) => String(s ?? '').replace(/\D/g, '')

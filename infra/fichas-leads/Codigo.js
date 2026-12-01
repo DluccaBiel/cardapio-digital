@@ -40,3 +40,38 @@ function saida_(o) {
 function autorizar() {
   Logger.log('Envio liberado. Restam hoje: ' + MailApp.getRemainingDailyQuota() + ' e-mails.')
 }
+
+// ---------------------------------------------------------------------------
+// Relógio do Radar de leads (sempre ligado, no servidor do Google — como o Nexo)
+// A cada 5 min avisa o Undercut; ele decide se é hora (janela, limite do dia, intervalo) e manda a ficha.
+// O token do relógio (UNDERCUT_TICK_) fica em zz_token.js e na Vercel (CRON_TICK_SECRET).
+// ---------------------------------------------------------------------------
+var UNDERCUT_HUB_ = 'https://undercuthub.vercel.app'
+
+function relogio() {
+  if (typeof UNDERCUT_TICK_ === 'undefined' || !UNDERCUT_TICK_) return
+  var r = UrlFetchApp.fetch(UNDERCUT_HUB_ + '/api/cron/leads', {
+    method: 'post',
+    headers: { Authorization: 'Bearer ' + UNDERCUT_TICK_ },
+    muteHttpExceptions: true,
+    followRedirects: true,
+  })
+  if (r.getResponseCode() !== 200) Logger.log('Undercut respondeu ' + r.getResponseCode())
+}
+
+/** Rode UMA vez no editor (Executar): autoriza e liga o gatilho de 5 em 5 minutos. */
+function ligarRelogio() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'relogio') ScriptApp.deleteTrigger(t)
+  })
+  ScriptApp.newTrigger('relogio').timeBased().everyMinutes(5).create()
+  relogio()
+  Logger.log('Relógio ligado: a cada 5 min. E-mails restantes hoje: ' + MailApp.getRemainingDailyQuota())
+}
+
+/** Para o relógio (o Radar também pode ser pausado no menu Prospecção). */
+function desligarRelogio() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'relogio') ScriptApp.deleteTrigger(t)
+  })
+}

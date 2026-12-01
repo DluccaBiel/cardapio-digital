@@ -1,0 +1,40 @@
+# Radar de leads: atualiza a base de clínicas odontológicas (DF e entorno) a partir da base aberta da
+# Receita Federal e envia ao Undercut (menu Prospecção). Roda grátis no GitHub, todo dia 20 e no botão
+# "Run workflow". Repositório público → o log é público: o script só imprime contagens.
+name: Radar · base da Receita
+
+on:
+  schedule:
+    - cron: '0 12 20 * *' # dia 20, 09:00 em Brasília (a Receita publica no meio do mês)
+  workflow_dispatch:
+    inputs:
+      conferir:
+        description: 'Só conferir (não envia ao Undercut)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar-receita
+  cancel-in-progress: false
+
+jobs:
+  importar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/radar_receita.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install duckdb==2.0.1
+      - name: Importar clínicas
+        env:
+          RADAR_TICK_SECRET: ${{ secrets.RADAR_TICK_SECRET }}
+          RADAR_WS: ${{ vars.RADAR_WS }}
+        run: python scripts/radar_receita.py ${{ inputs.conferir && '--conferir' || '' }}
