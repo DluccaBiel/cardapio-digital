@@ -1,8 +1,10 @@
 /**
  * Undercut — Fichas de leads (Apps Script na conta Google do Gabriel; projeto separado do Nexo).
  *
- * Recebe do Undercut (POST com token) a ficha HTML de um lead e envia por e-mail SOMENTE para o
- * dono deste script (Session.getEffectiveUser). Nunca envia para terceiros: não existe campo "para".
+ * Recebe do Undercut (POST com token) a ficha HTML de um lead e envia por e-mail para o dono deste
+ * script (Session.getEffectiveUser) e para a equipe fixa em UNDERCUT_DESTINATARIOS_ (zz_token.js, fora do
+ * git). O Undercut nunca escolhe o destinatário: não existe campo "para" no pedido.
+ * Cota do Gmail conta POR DESTINATÁRIO: com 2 pessoas, cada ficha gasta 2 envios.
  *
  * O token fica em zz_token.js (gerado por configurar.ps1, fora do git) e na Vercel (LEADS_MAIL_TOKEN).
  */
@@ -22,14 +24,23 @@ function doPost(e) {
   var text = String(body.text || '').slice(0, 20000)
   if (!subject || !html || html.length > 400000) return saida_({ ok: false, error: 'assunto ou conteúdo inválido' })
 
-  var dono = Session.getEffectiveUser().getEmail()
-  MailApp.sendEmail({ to: dono, subject: subject, htmlBody: html, body: text || subject, name: 'Undercut — Prospecção' })
+  var para = [Session.getEffectiveUser().getEmail()].concat(equipe_())
+  if (MailApp.getRemainingDailyQuota() < para.length) return saida_({ ok: false, error: 'cota diária do Gmail esgotada' })
+  MailApp.sendEmail({ to: para.join(','), subject: subject, htmlBody: html, body: text || subject, name: 'Undercut — Prospecção' })
   return saida_({ ok: true, restanteHoje: MailApp.getRemainingDailyQuota() })
 }
 
 /** Teste de vida (GET no endereço /exec). */
 function doGet() {
   return saida_({ ok: true, servico: 'undercut-fichas-leads' })
+}
+
+/** Equipe que também recebe as fichas (lista fixa em zz_token.js). */
+function equipe_() {
+  if (typeof UNDERCUT_DESTINATARIOS_ === 'undefined' || !UNDERCUT_DESTINATARIOS_) return []
+  return UNDERCUT_DESTINATARIOS_.filter(function (e) {
+    return /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i.test(String(e))
+  }).slice(0, 5)
 }
 
 function saida_(o) {

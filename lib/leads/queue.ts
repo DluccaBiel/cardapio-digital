@@ -256,6 +256,11 @@ export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: 
       out.sent = 1
       return out
     }
+    // Cota do Gmail esgotada: não é culpa do lead — volta para a fila sem contar erro (amanhã segue).
+    if (/cota/i.test(r.error)) {
+      await db.from('prospect_leads').update({ status: 'novo', qualification: q }).eq('workspace_id', ws).eq('id', l.id)
+      return { ...out, note: 'Cota diária do Gmail esgotada — continua amanhã.' }
+    }
     // Falhou: devolve para a fila (tenta de novo no próximo ciclo; após 3 erros, para).
     const tries = Number(q.ficha_erros ?? 0) + 1
     const rest = { ...q }
