@@ -19,7 +19,8 @@
     "whatsapp:local:parar": "docker compose -f infra/evolution-local/docker-compose.yml --env-file infra/evolution-local/.env down",
     "fichas:configurar": "powershell -ExecutionPolicy Bypass -File infra/fichas-leads/configurar.ps1",
     "fichas:teste": "node scripts/enviar-ficha-teste.mjs",
-    "radar:importar": "node scripts/importar-receita.mjs"
+    "radar:importar": "node scripts/importar-receita.mjs",
+    "radar:ligar": "powershell -ExecutionPolicy Bypass -File infra/fichas-leads/ligar-radar.ps1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",

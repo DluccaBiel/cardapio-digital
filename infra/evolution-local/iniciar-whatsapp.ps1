@@ -48,6 +48,9 @@ if (-not $vars['CRON_TICK_SECRET']) {
   "CRON_TICK_SECRET=$($vars['CRON_TICK_SECRET'])" | Add-Content -Path $envFile -Encoding ascii
 }
 $tick = $vars['CRON_TICK_SECRET']
+# Mesma chave do relógio do Apps Script (npm run radar:ligar), se existir — senão uma sobrescreveria a outra.
+$zz = Join-Path $root 'infra/fichas-leads/zz_token.js'
+if (Test-Path $zz) { $m = [regex]::Match((Get-Content $zz -Raw), "UNDERCUT_TICK_ = '([0-9a-f]{64})'"); if ($m.Success) { $tick = $m.Groups[1].Value } }
 
 # 2) Evolution API
 Write-Step 'Subindo a Evolution API (a primeira vez baixa as imagens, pode levar alguns minutos)'

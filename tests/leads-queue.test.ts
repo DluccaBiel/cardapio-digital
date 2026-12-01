@@ -12,8 +12,8 @@ describe('radar de leads (fila)', () => {
     expect(inWindow(cfg, new Date('2026-11-29T15:00:00Z'))).toBe(false) // domingo
   })
 
-  it('30 fichas em 8 h → uma a cada 16 min; mínimo 3 min', () => {
-    expect(spacingMs(cfg)).toBe(16 * 60_000)
+  it('30 fichas em 8 h → intervalo de 13,6 min (85% de 16); mínimo 3 min', () => {
+    expect(spacingMs(cfg)).toBe(816_000)
     expect(spacingMs({ ...cfg, dailyLimit: 500 })).toBe(3 * 60_000)
   })
 
