@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { createServerClient } from '../../../../lib/supabaseServer'
 import { metaConfig } from '../../../../lib/meta/graph'
+import { fundingLabel } from '../../../../lib/db/overview'
 import type { MockAdAccount } from '../../../../lib/mock'
 import { AccountsScreen } from '../../../../components/hub/accounts/AccountsScreen'
 
@@ -18,11 +19,12 @@ export default async function ContasPage({ params }: { params: { ws: string } })
   const db = createServerClient()
   const baseCols = 'id, external_account_id, name, status, account_type, balance, spend_month, timezone, is_watched, client_id, owner_business_name, last_synced_at, created_at, clients ( name )'
   const accountsQuery = (cols: string) => db.from('ad_accounts').select(cols).eq('workspace_id', workspace.id).eq('platform', 'meta').order('name')
-  const [full, { data: clients }] = await Promise.all([
-    accountsQuery(`${baseCols}, funding_kind, unbilled_amount`),
+  const [newest, { data: clients }] = await Promise.all([
+    accountsQuery(`${baseCols}, funding_kind, unbilled_amount, funding_override`),
     db.from('clients').select('id, name').eq('workspace_id', workspace.id).is('archived_at', null).order('name'),
   ])
-  // Banco sem a migration 20261119120000: cai para as colunas antigas.
+  // Banco sem as migrations mais novas (20261201120000 / 20261119120000): cai para menos colunas.
+  const full = newest.error ? await accountsQuery(`${baseCols}, funding_kind, unbilled_amount`) : newest
   const { data, error } = full.error ? await accountsQuery(baseCols) : full
 
   const accounts: MockAdAccount[] = ((data ?? []) as any[]).map((r) => {
@@ -32,7 +34,9 @@ export default async function ContasPage({ params }: { params: { ws: string } })
       externalId: r.external_account_id,
       name: r.name,
       status: STATUS[r.status] ?? 'Pendente',
-      type: r.funding_kind === 'pix' || (r.funding_kind !== 'card' && r.account_type === 'prepaid') ? 'Pré-paga' : 'Cartão',
+      type: fundingLabel(r) === 'pix' ? 'Pré-paga' : 'Cartão',
+      fundingMeta: fundingLabel({ ...r, funding_override: null }),
+      fundingOverride: r.funding_override === 'pix' || r.funding_override === 'card' ? r.funding_override : null,
       balance: Number(r.balance) || 0,
       unbilled: Number(r.unbilled_amount) || 0,
       spendTotal: Number(r.spend_month) || 0,

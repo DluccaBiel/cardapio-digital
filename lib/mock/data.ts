@@ -159,6 +159,18 @@ export const MOCK_CLIENTS: MockClient[] = [
     spendYesterday: 29.99,
     balance: 221.49,
     daysLeft: 11.7,
+    // Campanhas fictícias (demonstração dos resultados por objetivo).
+    salesSpend: 52,
+    salesRevenue: 468,
+    purchases: 6,
+    roas: 9,
+    costPerResult: 8.67,
+    ticket: 78,
+    campaigns: [
+      { id: 'demo-c1', name: '[VENDAS] Cardápio · pixel', kind: 'sales', spend: 52, result: 6, revenue: 468, impressions: 8200, reach: 5100, clicks: 260, linkClicks: 180, engagements: 410, conversations: 0, profileVisits: 0, landingViews: 150, purchases: 6 },
+      { id: 'demo-c2', name: '[ENGAJAMENTO] WhatsApp · pedidos', kind: 'messages', spend: 25.5, result: 17, revenue: 0, impressions: 4300, reach: 3100, clicks: 120, linkClicks: 64, engagements: 380, conversations: 17, profileVisits: 0, landingViews: 0, purchases: 0 },
+      { id: 'demo-c3', name: '[PERFIL] Instagram', kind: 'profile', spend: 8.02, result: 96, revenue: 0, impressions: 2900, reach: 2400, clicks: 140, linkClicks: 110, engagements: 260, conversations: 0, profileVisits: 96, landingViews: 0, purchases: 0 },
+    ],
     termination: null,
     lastChange: ago(1),
     alert: false,

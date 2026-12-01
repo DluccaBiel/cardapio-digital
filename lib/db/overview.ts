@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MockClient, MockTag, Situation } from '../mock'
 import { clientHealth } from '../health'
+import { parseCampaignResults } from '../reports/campaign-results'
 
 /**
  * Dados REAIS da Visão geral: clientes + tags + contas de anúncio (sincronizadas da Meta).
@@ -39,6 +40,9 @@ type AccountRow = {
   sales_spend_month?: number | string | null
   sales_revenue_month?: number | string | null
   sales_purchases_month?: number | null
+  /** Correção manual de Pix/cartão (null = o que a Meta informa). */
+  funding_override?: string | null
+  campaign_results?: unknown
 }
 
 const SITUATION: Record<string, Situation> = { ativo: 'ativo', pausado: 'stand_by', encerrado: 'churn' }
@@ -51,8 +55,16 @@ function spDay(iso: string): string {
 
 type Base = Omit<MockClient, 'spendMonth' | 'spendYesterday' | 'balance' | 'daysLeft' | 'termination' | 'lastChange' | 'alert' | 'campaignState' | 'roas' | 'accountsCount'>
 
-const isPix = (a: AccountRow) => a.funding_kind === 'pix' || ((!a.funding_kind || a.funding_kind === 'unknown') && a.account_type === 'prepaid')
-const isCard = (a: AccountRow) => a.funding_kind === 'card' || ((!a.funding_kind || a.funding_kind === 'unknown') && a.account_type === 'postpaid')
+/** Pré-paga de verdade na Meta (tem saldo disponível para acabar). */
+const isPrepaid = (a: AccountRow) => a.funding_kind === 'pix' || ((!a.funding_kind || a.funding_kind === 'unknown') && a.account_type === 'prepaid')
+const metaCard = (a: AccountRow) => a.funding_kind === 'card' || ((!a.funding_kind || a.funding_kind === 'unknown') && a.account_type === 'postpaid')
+/** Como a conta é paga: a correção manual do painel vale mais que o que a Meta informa. */
+export function fundingLabel(a: Pick<AccountRow, 'funding_override' | 'funding_kind' | 'account_type'>): 'pix' | 'card' | 'unknown' {
+  if (a.funding_override === 'pix' || a.funding_override === 'card') return a.funding_override
+  const row = a as AccountRow
+  return isPrepaid(row) ? 'pix' : metaCard(row) ? 'card' : 'unknown'
+}
+const metaLabel = (a: AccountRow): 'pix' | 'card' | 'unknown' => (isPrepaid(a) ? 'pix' : metaCard(a) ? 'card' : 'unknown')
 
 function aggregate(base: Base, all: AccountRow[], fallbackChange: string): MockClient {
   const watched = all.filter((a) => a.is_watched)
@@ -79,17 +91,21 @@ function aggregate(base: Base, all: AccountRow[], fallbackChange: string): MockC
   const spendYesterday = sum((a) => a.spend_yesterday)
   const dailySpend = sum((a) => a.spend_7d) / 7
 
-  const pix = accounts.filter(isPix)
-  const card = accounts.filter(isCard)
+  const pix = accounts.filter((a) => fundingLabel(a) === 'pix')
+  const card = accounts.filter((a) => fundingLabel(a) === 'card')
+  // Saldo só existe em conta pré-paga de verdade; conta pós-paga marcada como Pix (pagamento
+  // manual por Pix) não tem saldo para acabar — mostra o valor a pagar.
+  const prepaid = pix.filter(isPrepaid)
   const debt = accounts.reduce((t, a) => t + Math.max(0, -n(a.balance)), 0)
-  const pixFunds = pix.reduce((t, a) => t + Math.max(0, n(a.balance)), 0)
-  const pixDaily = sum((a) => a.spend_7d, pix) / 7
+  const pixFunds = prepaid.reduce((t, a) => t + Math.max(0, n(a.balance)), 0)
+  const pixDaily = sum((a) => a.spend_7d, prepaid) / 7
   const unbilled = sum((a) => a.unbilled_amount, card)
+  const pixDue = sum((a) => a.unbilled_amount, pix.filter((a) => !isPrepaid(a)))
   const funding: MockClient['funding'] = pix.length && card.length ? 'mixed' : pix.length ? 'pix' : card.length ? 'card' : 'unknown'
 
   // Saldo: dívida (negativo) > saldo Pix disponível > cartão (0, sem saldo para acabar).
   const balance = debt > 0 ? -debt : pixFunds
-  const daysLeft = debt > 0 ? -1 : pix.length && pixDaily > 0 ? pixFunds / pixDaily : null
+  const daysLeft = debt > 0 ? -1 : prepaid.length && pixDaily > 0 ? pixFunds / pixDaily : null
 
   const salesSpend = sum((a) => a.sales_spend_month)
   const salesRevenue = sum((a) => a.sales_revenue_month)
@@ -115,6 +131,10 @@ function aggregate(base: Base, all: AccountRow[], fallbackChange: string): MockC
     accountsCount: accounts.length,
     funding,
     unbilled: Math.round(unbilled * 100) / 100,
+    pixDue: Math.round(pixDue * 100) / 100,
+    fundingAccounts: accounts.map((a) => ({ id: a.id, name: a.name, meta: metaLabel(a), override: a.funding_override === 'pix' || a.funding_override === 'card' ? a.funding_override : null })),
+    campaigns: accounts.flatMap((a) => parseCampaignResults(a.campaign_results)).sort((x, y) => y.spend - x.spend),
+    ticket: purchases > 0 ? Math.round((salesRevenue / purchases) * 100) / 100 : null,
     dailySpend: Math.round(dailySpend * 100) / 100,
     salesSpend,
     salesRevenue,
@@ -139,17 +159,24 @@ export async function loadOverview(db: SupabaseClient, workspaceId: string): Pro
   const accountsMeta =
     'id, client_id, name, status, account_type, balance, spend_month, spend_yesterday, spend_7d, revenue_month, ends_at, runs_continuously, last_change_at, active_adsets, is_watched, last_synced_at, owner_business_name'
   const accountsFull = `${accountsMeta}, funding_kind, unbilled_amount, sales_spend_month, sales_revenue_month, sales_purchases_month`
+  const accountsNewest = `${accountsFull}, funding_override, campaign_results`
   const accountsBasic = 'id, client_id, name, status, account_type, balance, spend_month, is_watched, last_synced_at, owner_business_name'
 
   const [{ data: clientRows }, { data: tagRows }, { data: linkRows }, accFull] = await Promise.all([
     db.from('clients').select('id, name, status, niche, updated_at').eq('workspace_id', workspaceId).is('archived_at', null).order('name'),
     db.from('tags').select('id, name, color').eq('workspace_id', workspaceId).order('name'),
     db.from('client_tags').select('client_id, tag_id').eq('workspace_id', workspaceId),
-    db.from('ad_accounts').select(accountsFull).eq('workspace_id', workspaceId).eq('platform', 'meta'),
+    db.from('ad_accounts').select(accountsNewest).eq('workspace_id', workspaceId).eq('platform', 'meta'),
   ])
   // Banco sem as migrations mais novas: cai para menos colunas.
   let accounts = (accFull.data ?? []) as AccountRow[]
+  let fallbackError = Boolean(accFull.error)
   if (accFull.error) {
+    const full = await db.from('ad_accounts').select(accountsFull).eq('workspace_id', workspaceId).eq('platform', 'meta')
+    accounts = (full.data ?? []) as AccountRow[]
+    fallbackError = Boolean(full.error)
+  }
+  if (fallbackError) {
     const meta = await db.from('ad_accounts').select(accountsMeta).eq('workspace_id', workspaceId).eq('platform', 'meta')
     accounts = (meta.error
       ? (await db.from('ad_accounts').select(accountsBasic).eq('workspace_id', workspaceId).eq('platform', 'meta')).data ?? []

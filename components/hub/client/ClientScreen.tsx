@@ -30,6 +30,7 @@ import { clientMetricsAction, clientStatusAction, clientStructureAction, type Me
 import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
 import { formatBRL } from '@/lib/format'
+import { KIND_LABEL, nodeResult } from '@/lib/reports/campaign-results'
 import { cn, Toast } from '@/components/hub/ui'
 
 export type ClientHeader = {
@@ -688,11 +689,11 @@ function CampaignsPanel({ ws, clientId, result, loading, onReload }: { ws: strin
       {live.error && <Warnings list={[`Status ao vivo: ${live.error}`]} />}
 
       <div className="hub-scrollbar mt-3 overflow-x-auto rounded-[10px] border border-[#222225] bg-[#111113]">
-        <table className="w-full min-w-[1100px] border-0 bg-transparent text-left">
+        <table className="w-full min-w-[1320px] border-0 bg-transparent text-left">
           <thead>
             <tr className="border-b border-[#222225]">
-              {['Estrutura / nome', 'Status', 'Orçamento', 'Gasto', 'Faturamento', 'ROAS', 'Compras', 'Carrinho', 'Cliques', 'CPC', 'CTR'].map((h, i) => (
-                <th key={h} className={cn('h-11 bg-[#0E0E10] px-3 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#8E8A86]', i >= 2 && 'text-right')}>
+              {['Estrutura / nome', 'Status', 'Objetivo', 'Orçamento', 'Gasto', 'Resultado', 'Custo/result.', 'Faturamento', 'ROAS', 'Cliques', 'CPC', 'CTR', 'Engajam.'].map((h, i) => (
+                <th key={h} className={cn('h-11 bg-[#0E0E10] px-3 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#8E8A86]', i >= 3 && 'text-right')}>
                   {h}
                 </th>
               ))}
@@ -701,7 +702,7 @@ function CampaignsPanel({ ws, clientId, result, loading, onReload }: { ws: strin
           <tbody>
             {campaigns.length === 0 && (
               <tr>
-                <td colSpan={11} className="h-24 text-center text-[13px] text-[#8E8A86]">
+                <td colSpan={13} className="h-24 text-center text-[13px] text-[#8E8A86]">
                   Nenhuma campanha {filter === 'ativos' ? 'ativa' : filter === 'pausados' ? 'desativada' : ''} nesta conta.
                 </td>
               </tr>
@@ -734,6 +735,9 @@ function Row({ node, depth, status, open, onToggle }: { node: StructNode; depth:
   const LevelIcon = node.level === 'campaign' ? Folder : node.level === 'adset' ? Layers : ImageIcon
   const roasTone = m.roas >= 3 ? 'text-[#34D399]' : m.roas >= 1 ? 'text-[#FBBF24]' : m.spend > 0 ? 'text-[#FF6B73]' : 'text-[#6E6A66]'
   const dash = <span className="text-[#55524F]">—</span>
+  const res = nodeResult(node.kind, m)
+  const lbl = KIND_LABEL[node.kind ?? 'other']
+  const sales = node.kind === 'sales'
   return (
     <tr className={cn('border-b border-[#1C1C1F] transition-colors hover:bg-[#151517]', depth === 0 ? 'bg-[#111113]' : depth === 1 ? 'bg-[#0F0F11]' : 'bg-[#0C0C0E]')}>
       <td className="h-[52px] px-3">
@@ -766,15 +770,28 @@ function Row({ node, depth, status, open, onToggle }: { node: StructNode; depth:
       <td className="px-3">
         <StatusPill status={status} />
       </td>
+      <td className="px-3">
+        {depth === 0 ? (
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-[#2A2A2E] bg-[#0D0D0E] px-2 py-0.5 text-[10px] font-semibold text-[#CFCBC4]" title={node.objective ?? undefined}>
+            {lbl.emoji} {lbl.title}
+          </span>
+        ) : (
+          <span className="text-[10px] text-[#55524F]">↳</span>
+        )}
+      </td>
       <td className="px-3 text-right text-[12px] text-[#AFAAA3]">{node.budget ?? (node.level === 'ad' ? 'Anúncio' : dash)}</td>
       <td className="px-3 text-right text-[13px] font-semibold tabular-nums text-[#F7F5F1]">{formatBRL(m.spend)}</td>
-      <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.revenue ? formatBRL(m.revenue) : dash}</td>
-      <td className={cn('px-3 text-right font-mono text-[12px] font-bold tabular-nums', roasTone)}>{m.spend > 0 ? roasFmt(m.roas) : dash}</td>
-      <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.purchases ? int(m.purchases) : dash}</td>
-      <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.addToCart ? int(m.addToCart) : dash}</td>
+      <td className="px-3 text-right" title={lbl.result}>
+        <p className="text-[13px] font-bold tabular-nums text-[#F7F5F1]">{res.result ? int(res.result) : dash}</p>
+        {depth === 0 && <p className="whitespace-nowrap text-[9px] text-[#86827D]">{lbl.result.toLowerCase()}</p>}
+      </td>
+      <td className="px-3 text-right text-[12px] font-semibold tabular-nums text-[#DCD8D1]" title={lbl.cost}>{res.cost != null ? formatBRL(res.cost) : dash}</td>
+      <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{sales && m.revenue ? formatBRL(m.revenue) : dash}</td>
+      <td className={cn('px-3 text-right font-mono text-[12px] font-bold tabular-nums', roasTone)}>{sales && m.spend > 0 ? roasFmt(m.roas) : dash}</td>
       <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.linkClicks ? int(m.linkClicks) : dash}</td>
       <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.linkClicks ? formatBRL(m.cpc) : dash}</td>
       <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.impressions ? pct(m.ctr) : dash}</td>
+      <td className="px-3 text-right text-[12px] tabular-nums text-[#DCD8D1]">{m.engagements ? int(m.engagements) : dash}</td>
     </tr>
   )
 }

@@ -20,7 +20,8 @@ import { formatBRL } from '@/lib/format'
 import type { MockAdAccount } from '@/lib/mock'
 import { cn, Modal, Toast, Toggle } from '@/components/hub/ui'
 import { SYNC_EVENT } from '@/components/hub/Header'
-import { createClientAndLinkAction, linkAccountAction, setWatchedAction, syncMetaAccountsAction } from '@/app/a/[ws]/contas/actions'
+import { createClientAndLinkAction, linkAccountAction, setFundingOverrideAction, setWatchedAction, syncMetaAccountsAction } from '@/app/a/[ws]/contas/actions'
+import { FundingPicker, type FundingValue } from '@/components/hub/FundingPicker'
 
 /** Modo real (painel): dados do banco + ações no servidor. Sem `live` = demonstração. */
 export type AccountsLive = {
@@ -132,6 +133,21 @@ export function AccountsScreen({
       setAccounts((current) => current.map((account) => (account.id === id ? { ...account, watched: !next } : account)))
       setToast(res.error)
     }
+  }
+
+  const setFunding = async (accountId: string, value: FundingValue | null) => {
+    if (!live) return
+    const before = accounts.find((a) => a.id === accountId)
+    if (!before) return
+    const effective = value ?? (before.fundingMeta === 'pix' ? 'pix' : 'card')
+    const patch = { fundingOverride: value, type: effective === 'pix' ? ('Pré-paga' as const) : ('Cartão' as const) }
+    setAccounts((current) => current.map((a) => (a.id === accountId ? { ...a, ...patch } : a)))
+    const res = await setFundingOverrideAction(live.ws, accountId, value)
+    if (!res.ok) {
+      setAccounts((current) => current.map((a) => (a.id === accountId ? before : a)))
+      return setToast(res.error)
+    }
+    setToast(value ? `Forma de pagamento corrigida para ${value === 'pix' ? 'Pix' : 'cartão'}.` : 'Voltou a seguir o que a Meta informa.')
   }
 
   const setLink = async (accountId: string, client: { id: string; name: string } | null) => {
@@ -304,24 +320,33 @@ export function AccountsScreen({
                     </span>
                   </td>
                   <td className="h-[84px] px-4 py-0 align-middle">
-                    <span
-                      className={cn(
-                        'inline-flex rounded-md border px-2 py-1 text-[10px] font-semibold',
-                        account.type === 'Pré-paga'
-                          ? 'border-[#D7141F]/45 bg-[#D7141F]/10 text-[#F0333D]'
-                          : 'border-[#2A2A2E] bg-[#0D0D0E] text-[#ADA8A1]',
-                      )}
-                    >
-                      {account.type}
-                    </span>
+                    {live && account.fundingMeta ? (
+                      <FundingPicker
+                        meta={account.fundingMeta}
+                        override={account.fundingOverride ?? null}
+                        disabled={!live.canManage}
+                        onChange={(value) => setFunding(account.id, value)}
+                      />
+                    ) : (
+                      <span
+                        className={cn(
+                          'inline-flex rounded-md border px-2 py-1 text-[10px] font-semibold',
+                          account.type === 'Pré-paga'
+                            ? 'border-[#D7141F]/45 bg-[#D7141F]/10 text-[#F0333D]'
+                            : 'border-[#2A2A2E] bg-[#0D0D0E] text-[#ADA8A1]',
+                        )}
+                      >
+                        {account.type}
+                      </span>
+                    )}
                   </td>
                   <td className="h-[84px] px-4 py-0 align-middle">
                     <div className="flex items-center gap-1.5">
                       {account.balance < 0 ? (
                         <span className="text-[13px] font-bold tabular-nums text-[#FF6A3D]">Devedor {formatBRL(-account.balance)}</span>
-                      ) : account.type === 'Cartão' ? (
+                      ) : account.type === 'Cartão' || (account.balance === 0 && (account.unbilled ?? 0) > 0) ? (
                         <span className="text-[12px] font-semibold tabular-nums text-[#ADA8A1]" title="Pós-paga: a Meta cobra no cartão; não é dívida">
-                          a cobrar {formatBRL(account.unbilled ?? 0)}
+                          {account.type === 'Cartão' ? 'a cobrar' : 'a pagar'} {formatBRL(account.unbilled ?? 0)}
                         </span>
                       ) : (
                         <span className="text-[13px] font-bold tabular-nums text-[#34D399]">{formatBRL(account.balance)}</span>

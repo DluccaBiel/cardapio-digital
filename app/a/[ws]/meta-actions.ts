@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { audit } from '../../../lib/audit'
 import { getWorkspaceBySlug } from '../../../lib/db/workspaces'
-import { fetchBusinesses } from '../../../lib/meta/api'
+import { fetchBusinesses, fetchCampaignResults } from '../../../lib/meta/api'
+import type { CampaignSummary } from '../../../lib/reports/campaign-results'
 import { MetaError } from '../../../lib/meta/graph'
 import { fetchAccountTotals } from '../../../lib/meta/insights'
 import { isDay } from '../../../lib/overview-range'
@@ -113,7 +114,7 @@ export async function disconnectMetaAction(ws: string, connectionId: string): Pr
   return { ok: true }
 }
 
-export type RangeMetrics = Record<string, { spend: number; revenue: number; purchases: number }>
+export type RangeMetrics = Record<string, { spend: number; revenue: number; purchases: number; campaigns: CampaignSummary[] }>
 
 /**
  * Métricas de gasto / valor de conversão / compras de um período exato (Visão geral),
@@ -141,13 +142,17 @@ export async function loadRangeMetricsAction(ws: string, since: string, until: s
           const row = rows[next++]!
           const token = (row.meta_business_id && tokens.get(connByBiz.get(row.meta_business_id as string) ?? '')) || anyToken
           const key = (row.client_id as string | null) ?? `conta:${row.id}`
-          byId[key] ??= { spend: 0, revenue: 0, purchases: 0 }
+          byId[key] ??= { spend: 0, revenue: 0, purchases: 0, campaigns: [] }
           if (!token) {
             errors.push(`${row.name}: sem conexão ativa com o Facebook.`)
             continue
           }
           try {
-            const t = await fetchAccountTotals(token, row.external_account_id as string, since, until)
+            const [t, camps] = await Promise.all([
+              fetchAccountTotals(token, row.external_account_id as string, since, until),
+              fetchCampaignResults(token, row.external_account_id as string, since, until).catch(() => [] as CampaignSummary[]),
+            ])
+            byId[key].campaigns.push(...camps)
             byId[key].spend += t.spend
             byId[key].revenue += t.revenue
             byId[key].purchases += t.purchases

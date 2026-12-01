@@ -39,6 +39,9 @@ import { loadRangeMetricsAction, refreshWatchedAction, syncMetaAction, type Rang
 import { computeRange, isDefaultMonth, spToday, type RangePeriod } from '@/lib/overview-range'
 import { setClientSituationAction } from '@/app/a/[ws]/visao-geral/actions'
 import { daysUntil, HEALTH_COLOR, HEALTH_LABEL, RISK_DAYS } from '@/lib/health'
+import { setFundingOverrideAction } from '@/app/a/[ws]/contas/actions'
+import { FundingPicker, type FundingValue } from '@/components/hub/FundingPicker'
+import { KIND_LABEL, costPerResult as kindCost, detailsOf, totalsByKind, type CampaignSummary } from '@/lib/reports/campaign-results'
 
 /** Sincronização automática ao abrir a Visão geral: no máximo a cada N minutos. */
 const AUTO_SYNC_MIN = 5
@@ -92,6 +95,8 @@ type ColumnId =
   | 'roas'
   | 'revenue'
   | 'purchases'
+  | 'ticket'
+  | 'results'
   | 'cpr'
   | 'termination'
   | 'lastChange'
@@ -110,6 +115,7 @@ type SortKey =
   | 'costPerResult'
   | 'salesRevenue'
   | 'purchases'
+  | 'ticket'
   | 'dailySpend'
   | 'termination'
   | 'lastChange'
@@ -127,7 +133,9 @@ const COLUMNS: { id: ColumnId; label: string; width: number; sortKey?: SortKey }
   { id: 'balance', label: 'Saldo · gasto/dia · dura', width: 236, sortKey: 'balance' },
   { id: 'roas', label: 'ROAS vendas', width: 112, sortKey: 'roas' },
   { id: 'revenue', label: 'Valor de conversão', width: 160, sortKey: 'salesRevenue' },
-  { id: 'purchases', label: 'Compras · ticket médio', width: 170, sortKey: 'purchases' },
+  { id: 'purchases', label: 'Compras', width: 130, sortKey: 'purchases' },
+  { id: 'ticket', label: 'Ticket médio', width: 140, sortKey: 'ticket' },
+  { id: 'results', label: 'Resultados por campanha', width: 320 },
   { id: 'cpr', label: 'Custo por resultado', width: 150, sortKey: 'costPerResult' },
   { id: 'termination', label: 'Término', width: 128, sortKey: 'termination' },
   { id: 'lastChange', label: 'Última alteração', width: 140, sortKey: 'lastChange' },
@@ -139,7 +147,7 @@ const COLUMNS: { id: ColumnId; label: string; width: number; sortKey?: SortKey }
 
 /** Modelos de colunas: o escolhido (ou ajustado à mão) fica salvo neste navegador. */
 const COLUMN_PRESETS: { key: string; label: string; ids: ColumnId[] | 'all' }[] = [
-  { key: 'performance', label: 'Performance', ids: ['client', 'spend', 'roas', 'revenue', 'purchases', 'cpr', 'balance', 'termination'] },
+  { key: 'performance', label: 'Performance', ids: ['client', 'spend', 'results', 'roas', 'revenue', 'purchases', 'ticket', 'cpr', 'balance', 'termination'] },
   { key: 'essencial', label: 'Essencial', ids: ['client', 'situation', 'spend', 'campaign', 'balance', 'termination'] },
   { key: 'operacao', label: 'Operação', ids: ['client', 'situation', 'tags', 'campaign', 'termination', 'lastChange', 'pix', 'routine', 'creative', 'delivery'] },
   { key: 'todas', label: 'Todas', ids: 'all' },
@@ -312,7 +320,13 @@ export function OverviewScreen({
         if (Array.isArray(saved.hidden)) setHidden(saved.hidden.filter((id) => valid.has(id)))
         if (Array.isArray(saved.order)) {
           const o = saved.order.filter((id) => valid.has(id))
-          setOrder([...o, ...COLUMNS.map((c) => c.id).filter((id) => !o.includes(id))])
+          // Colunas novas entram ao lado da coluna que vem antes delas (não no fim da tabela).
+          COLUMNS.forEach((c, i) => {
+            if (o.includes(c.id)) return
+            const prev = i > 0 ? o.indexOf(COLUMNS[i - 1]!.id) : -1
+            o.splice(prev + 1, 0, c.id)
+          })
+          setOrder(o)
         }
         if (typeof saved.preset === 'string') setPreset(saved.preset)
       }
@@ -336,6 +350,8 @@ export function OverviewScreen({
   const [pixFor, setPixFor] = useState<MockClient | null>(null)
   const [tagFor, setTagFor] = useState<MockClient | null>(null)
   const [linksFor, setLinksFor] = useState<MockClient | null>(null)
+  const [resultsFor, setResultsFor] = useState<MockClient | null>(null)
+  const [fundingFor, setFundingFor] = useState<MockClient | null>(null)
 
   // ---- Período: recalcula gasto / valor de conversão / compras / ROAS pela data exata ----
   const [customFrom, setCustomFrom] = useState(() => spToday())
@@ -376,7 +392,7 @@ export function OverviewScreen({
     if (useSynced || !rangeData || rangeData.key !== rangeKey) return baseClients
     return baseClients.map((client) => {
       const m = rangeData.byId[client.id]
-      if (!m) return { ...client, spendMonth: 0, salesSpend: 0, salesRevenue: 0, purchases: 0, roas: null, costPerResult: null }
+      if (!m) return { ...client, spendMonth: 0, salesSpend: 0, salesRevenue: 0, purchases: 0, roas: null, costPerResult: null, ticket: null, campaigns: [] }
       return {
         ...client,
         spendMonth: Math.round(m.spend * 100) / 100,
@@ -385,6 +401,8 @@ export function OverviewScreen({
         purchases: m.purchases,
         roas: m.spend > 0 && m.revenue > 0 ? Math.round((m.revenue / m.spend) * 100) / 100 : null,
         costPerResult: m.purchases > 0 ? Math.round((m.spend / m.purchases) * 100) / 100 : null,
+        ticket: m.purchases > 0 ? Math.round((m.revenue / m.purchases) * 100) / 100 : null,
+        campaigns: [...(m.campaigns ?? [])].sort((a, b) => b.spend - a.spend),
       }
     })
   }, [baseClients, rangeData, rangeKey, useSynced])
@@ -1022,7 +1040,7 @@ export function OverviewScreen({
                             )}
                           </div>
                         )}
-                        {id === 'balance' && <BalanceCell client={client} />}
+                        {id === 'balance' && <BalanceCell client={client} onEditFunding={ws && canSync && client.fundingAccounts?.length ? () => setFundingFor(client) : undefined} />}
                         {id === 'roas' && (
                           <span
                             title="Só campanhas de vendas: compras do pixel ÷ gasto em vendas no mês"
@@ -1043,10 +1061,17 @@ export function OverviewScreen({
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">{(client.purchases ?? 0) > 0 ? client.purchases : '—'}</p>
                             <p className="mt-0.5 truncate text-[10px] text-[#86827D]">
-                              {(client.purchases ?? 0) > 0 ? `ticket ${formatBRL((client.salesRevenue ?? 0) / (client.purchases ?? 1))}` : 'sem compras de vendas'}
+                              {(client.purchases ?? 0) > 0 ? 'compras no pixel' : 'sem compras de vendas'}
                             </p>
                           </div>
                         )}
+                        {id === 'ticket' && (
+                          <div className="min-w-0" title="Valor de conversão ÷ compras do pixel (campanhas de vendas)">
+                            <p className="truncate font-mono text-[13px] font-bold tabular-nums text-[#F7F5F1]">{client.ticket == null ? '—' : formatBRL(client.ticket)}</p>
+                            <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{client.ticket == null ? 'sem compras de vendas' : 'por compra'}</p>
+                          </div>
+                        )}
+                        {id === 'results' && <ResultsCell client={client} onOpen={() => setResultsFor(client)} />}
                         {id === 'cpr' && (
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">
@@ -1228,6 +1253,24 @@ export function OverviewScreen({
         />
       )}
 
+      {resultsFor && <CampaignResultsModal client={resultsFor} onClose={() => setResultsFor(null)} />}
+
+      {fundingFor && ws && (
+        <FundingModal
+          client={fundingFor}
+          onClose={() => setFundingFor(null)}
+          onSave={async (accountId, value) => {
+            const res = await setFundingOverrideAction(ws, accountId, value)
+            if (!res.ok) return setToast(res.error)
+            const accounts = (fundingFor.fundingAccounts ?? []).map((a) => (a.id === accountId ? { ...a, override: value } : a))
+            setFundingFor({ ...fundingFor, fundingAccounts: accounts })
+            update(fundingFor.id, { fundingAccounts: accounts })
+            setToast(value ? `Forma de pagamento corrigida para ${value === 'pix' ? 'Pix' : 'cartão'}.` : 'Voltou a seguir o que a Meta informa.')
+            router.refresh()
+          }}
+        />
+      )}
+
       {linksFor && (
         <LinksModal
           client={linksFor}
@@ -1262,6 +1305,15 @@ function csvValue(client: MockClient, id: ColumnId): string {
       return (client.salesRevenue ?? 0).toFixed(2).replace('.', ',')
     case 'purchases':
       return String(client.purchases ?? 0)
+    case 'ticket':
+      return client.ticket == null ? '' : client.ticket.toFixed(2).replace('.', ',')
+    case 'results':
+      return totalsByKind(client.campaigns ?? [])
+        .map((t) => {
+          const cost = kindCost(t)
+          return `${KIND_LABEL[t.kind].title}: ${t.result} ${KIND_LABEL[t.kind].result.toLowerCase()}${cost == null ? '' : ` (${cost.toFixed(2).replace('.', ',')})`}`
+        })
+        .join(' | ')
     case 'cpr':
       return client.costPerResult == null ? '' : client.costPerResult.toFixed(2).replace('.', ',')
     case 'termination':
@@ -1284,7 +1336,7 @@ function csvValue(client: MockClient, id: ColumnId): string {
 }
 
 /** Saldo conforme o abastecimento: Pix (saldo disponível + quantos dias dura) · cartão (a cobrar) · devedor. */
-function BalanceCell({ client }: { client: MockClient }) {
+function BalanceCell({ client, onEditFunding }: { client: MockClient; onEditFunding?: () => void }) {
   if (client.balance === null) {
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -1302,16 +1354,26 @@ function BalanceCell({ client }: { client: MockClient }) {
   const daily = client.dailySpend ?? 0
   const dailyLabel = daily > 0 ? `${formatBRL(daily)}/dia` : 'sem gasto nos últimos 7 dias'
   const kind = client.funding ?? 'unknown'
-  const badge = (label: string, tone: 'pix' | 'card' | 'debt') => (
-    <span
-      className={cn(
-        'shrink-0 rounded px-1.5 py-[1px] font-mono text-[9px] font-bold uppercase tracking-[0.08em]',
-        tone === 'pix' ? 'bg-[#34D399]/12 text-[#34D399]' : tone === 'card' ? 'bg-[#60A5FA]/12 text-[#93C5FD]' : 'bg-[#FF6A3D]/15 text-[#FF6A3D]',
-      )}
-    >
-      {label}
-    </span>
-  )
+  const corrected = (client.fundingAccounts ?? []).some((a) => a.override)
+  const badge = (label: string, tone: 'pix' | 'card' | 'debt') => {
+    const cls = cn(
+      'shrink-0 rounded px-1.5 py-[1px] font-mono text-[9px] font-bold uppercase tracking-[0.08em]',
+      tone === 'pix' ? 'bg-[#34D399]/12 text-[#34D399]' : tone === 'card' ? 'bg-[#60A5FA]/12 text-[#93C5FD]' : 'bg-[#FF6A3D]/15 text-[#FF6A3D]',
+    )
+    if (!onEditFunding || tone === 'debt') return <span className={cls}>{label}</span>
+    return (
+      <button
+        type="button"
+        onClick={onEditFunding}
+        title={corrected ? 'Forma de pagamento corrigida à mão. Clique para mudar' : 'Puxou errado? Clique para corrigir Pix/cartão'}
+        className={cn(cls, 'inline-flex items-center gap-1 hover:brightness-125')}
+      >
+        {label}
+        {corrected ? '*' : ''}
+        <ChevronDown size={9} />
+      </button>
+    )
+  }
 
   if (client.balance < 0) {
     return (
@@ -1333,6 +1395,19 @@ function BalanceCell({ client }: { client: MockClient }) {
           <p className="truncate text-[13px] font-semibold tabular-nums text-[#F7F5F1]">a cobrar {formatBRL(client.unbilled ?? 0)}</p>
         </div>
         <p className="mt-1 truncate text-[10px] text-[#86827D]">{dailyLabel} · cobrança automática no cartão</p>
+      </div>
+    )
+  }
+
+  // Marcada como Pix mas pós-paga na Meta (pagamento manual por Pix): não há saldo, há valor a pagar.
+  if (kind === 'pix' && client.balance === 0 && client.daysLeft === null && (client.pixDue ?? 0) > 0) {
+    return (
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          {badge('Pix', 'pix')}
+          <p className="truncate text-[13px] font-semibold tabular-nums text-[#F7F5F1]">a pagar {formatBRL(client.pixDue ?? 0)}</p>
+        </div>
+        <p className="mt-1 truncate text-[10px] text-[#86827D]">{dailyLabel} · pagamento manual por Pix</p>
       </div>
     )
   }
@@ -1781,6 +1856,127 @@ function TagsModal({
             Criar
           </button>
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Resultados do período por tipo de campanha (maior gasto primeiro) + atalho para ver campanha a campanha. */
+function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => void }) {
+  const list = client.campaigns ?? []
+  if (!list.length) return <span className="text-[12px] text-[#6E6A66]">{client.accountsCount ? 'sem resultados no período' : '—'}</span>
+  const kinds = totalsByKind(list)
+  return (
+    <button type="button" onClick={onOpen} className="block w-full min-w-0 rounded-md text-left hover:bg-white/[0.03]" title="Ver o resultado de cada campanha">
+      {kinds.slice(0, 2).map((t) => {
+        const cost = kindCost(t)
+        const lbl = KIND_LABEL[t.kind]
+        return (
+          <p key={t.kind} className="truncate text-[12px] leading-[18px] text-[#DCD8D1]">
+            <span className="mr-1">{lbl.emoji}</span>
+            <b className="tabular-nums text-[#F7F5F1]">{t.result.toLocaleString('pt-BR')}</b> {lbl.result.toLowerCase()}
+            {t.kind === 'sales' && t.spend > 0 && t.revenue > 0 ? (
+              <span className="text-[#34D399]"> · ROAS {(t.revenue / t.spend).toFixed(2).replace('.', ',')}x</span>
+            ) : cost != null ? (
+              <span className="text-[#8E8A86]"> · {formatBRL(cost)} cada</span>
+            ) : null}
+          </p>
+        )
+      })}
+      <p className="mt-0.5 truncate text-[10px] font-semibold text-[#F0333D]">
+        {list.length} campanha(s){kinds.length > 2 ? ` · +${kinds.length - 2} tipo(s)` : ''} · ver detalhes
+      </p>
+    </button>
+  )
+}
+
+/** Cada campanha com o resultado do próprio objetivo e as métricas que importam para ele. */
+function CampaignResultsModal({ client, onClose }: { client: MockClient; onClose: () => void }) {
+  const list = client.campaigns ?? []
+  const kinds = totalsByKind(list)
+  return (
+    <Modal
+      title={`Resultados por campanha · ${client.name}`}
+      description="Cada campanha mostra o resultado do próprio objetivo: vendas, conversas, visitas ao perfil, tráfego…"
+      onClose={onClose}
+      width="max-w-3xl"
+    >
+      <div className="hub-scrollbar max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+        {kinds.map((t) => {
+          const lbl = KIND_LABEL[t.kind]
+          const camps = list.filter((c) => c.kind === t.kind)
+          return (
+            <section key={t.kind} className="rounded-[10px] border border-[#222225] bg-[#111113]">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C1C1F] px-4 py-2.5">
+                <p className="text-[13px] font-bold text-[#F7F5F1]">
+                  <span className="mr-1.5">{lbl.emoji}</span>
+                  {lbl.title}
+                  <span className="ml-2 font-mono text-[10px] font-normal text-[#8E8A86]">
+                    {camps.length} campanha(s) · gasto {formatBRL(t.spend)}
+                  </span>
+                </p>
+              </header>
+              <div className="divide-y divide-[#1C1C1F]">
+                {camps.length > 1 && <CampaignBlock title="Total do tipo" c={{ ...t, id: `total-${t.kind}`, name: 'Total' }} total />}
+                {camps.map((c) => (
+                  <CampaignBlock key={c.id} title={c.name} c={c} />
+                ))}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+    </Modal>
+  )
+}
+
+function CampaignBlock({ title, c, total }: { title: string; c: CampaignSummary; total?: boolean }) {
+  return (
+    <div className={cn('px-4 py-3', total && 'bg-[#0E0E10]')}>
+      <div className="flex items-center justify-between gap-3">
+        <p
+          className={cn('min-w-0 truncate', total ? 'font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#8E8A86]' : 'text-[12px] font-semibold text-[#ECE9E3]')}
+          title={title}
+        >
+          {title}
+        </p>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#AFAAA3]">gasto {formatBRL(c.spend)}</span>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+        {detailsOf(c).map((d) => (
+          <div key={d.label} className="min-w-0">
+            <dt className="truncate text-[10px] text-[#8E8A86]">{d.label}</dt>
+            <dd className={cn('truncate tabular-nums', d.strong ? 'text-[13px] font-bold text-[#F7F5F1]' : 'text-[12px] text-[#DCD8D1]')}>{d.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+/** Corrige Pix/cartão por conta quando a Meta informa errado (a sincronização não desfaz). */
+function FundingModal({ client, onClose, onSave }: { client: MockClient; onClose: () => void; onSave: (accountId: string, value: FundingValue | null) => Promise<void> }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  return (
+    <Modal title={`Forma de pagamento · ${client.name}`} description="Se a Meta trouxe errado, corrija aqui. Automático volta a seguir a Meta." onClose={onClose} width="max-w-md">
+      <div className="space-y-2">
+        {(client.fundingAccounts ?? []).map((a) => (
+          <div key={a.id} className="flex items-center justify-between gap-3 rounded-[8px] border border-[#222225] bg-[#0B0B0C] px-3 py-2.5">
+            <p className="min-w-0 truncate text-[12px] font-semibold text-[#ECE9E3]" title={a.name}>
+              {a.name}
+            </p>
+            <FundingPicker
+              meta={a.meta}
+              override={a.override}
+              disabled={busy === a.id}
+              onChange={async (value) => {
+                setBusy(a.id)
+                await onSave(a.id, value)
+                setBusy(null)
+              }}
+            />
+          </div>
+        ))}
       </div>
     </Modal>
   )
