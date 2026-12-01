@@ -8,12 +8,18 @@
  * Todas as chamadas usam appsecret_proof (authParams) e só seguem paging.next da própria Graph API.
  */
 import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
+import { classifyCampaign, type Kind } from '../reports/blocks'
 
 type ActionValue = { action_type: string; value: string }
 
 const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase', 'onsite_web_purchase']
 const ADD_TO_CART = ['omni_add_to_cart', 'add_to_cart', 'offsite_conversion.fb_pixel_add_to_cart', 'onsite_web_add_to_cart']
 const LINK_CLICK = ['link_click']
+const CONVERSATIONS = ['onsite_conversion.messaging_conversation_started_7d', 'onsite_conversion.total_messaging_connection']
+const PROFILE_VISITS = ['instagram_profile_visit', 'onsite_conversion.instagram_profile_visit', 'ig_profile_visit']
+const ENGAGEMENTS = ['post_engagement', 'page_engagement']
+const LANDING_VIEWS = ['landing_page_view', 'omni_landing_page_view']
+const LEADS = ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead']
 
 /** Primeiro tipo presente da lista (a Meta repete o mesmo evento em vários tipos). */
 export function firstOf(list: ActionValue[] | undefined, types: string[]): number {
@@ -36,6 +42,11 @@ export type Metrics = {
   linkClicks: number
   addToCart: number
   purchases: number
+  conversations: number
+  profileVisits: number
+  engagements: number
+  landingViews: number
+  leads: number
   roas: number
   ctr: number // CTR do link (%)
   cpc: number // custo por clique no link
@@ -51,6 +62,11 @@ export const EMPTY_METRICS: Metrics = {
   linkClicks: 0,
   addToCart: 0,
   purchases: 0,
+  conversations: 0,
+  profileVisits: 0,
+  engagements: 0,
+  landingViews: 0,
+  leads: 0,
   roas: 0,
   ctr: 0,
   cpc: 0,
@@ -58,7 +74,7 @@ export const EMPTY_METRICS: Metrics = {
   costPerPurchase: 0,
 }
 
-type Base = Pick<Metrics, 'spend' | 'revenue' | 'impressions' | 'reach' | 'linkClicks' | 'addToCart' | 'purchases'>
+type Base = Pick<Metrics, 'spend' | 'revenue' | 'impressions' | 'reach' | 'linkClicks' | 'addToCart' | 'purchases' | 'conversations' | 'profileVisits' | 'engagements' | 'landingViews' | 'leads'>
 
 /** Recalcula as taxas a partir das somas (nunca soma CTR/CPC). */
 export function finalize(b: Base): Metrics {
@@ -70,6 +86,11 @@ export function finalize(b: Base): Metrics {
     linkClicks: Math.round(b.linkClicks),
     addToCart: Math.round(b.addToCart),
     purchases: Math.round(b.purchases),
+    conversations: Math.round(b.conversations ?? 0),
+    profileVisits: Math.round(b.profileVisits ?? 0),
+    engagements: Math.round(b.engagements ?? 0),
+    landingViews: Math.round(b.landingViews ?? 0),
+    leads: Math.round(b.leads ?? 0),
     roas: b.spend > 0 ? round2(b.revenue / b.spend) : 0,
     ctr: b.impressions > 0 ? round2((b.linkClicks / b.impressions) * 100) : 0,
     cpc: b.linkClicks > 0 ? round2(b.spend / b.linkClicks) : 0,
@@ -87,10 +108,15 @@ export function addBase(a: Base, b: Base): Base {
     linkClicks: a.linkClicks + b.linkClicks,
     addToCart: a.addToCart + b.addToCart,
     purchases: a.purchases + b.purchases,
+    conversations: (a.conversations ?? 0) + (b.conversations ?? 0),
+    profileVisits: (a.profileVisits ?? 0) + (b.profileVisits ?? 0),
+    engagements: (a.engagements ?? 0) + (b.engagements ?? 0),
+    landingViews: (a.landingViews ?? 0) + (b.landingViews ?? 0),
+    leads: (a.leads ?? 0) + (b.leads ?? 0),
   }
 }
 
-export const ZERO: Base = { spend: 0, revenue: 0, impressions: 0, reach: 0, linkClicks: 0, addToCart: 0, purchases: 0 }
+export const ZERO: Base = { spend: 0, revenue: 0, impressions: 0, reach: 0, linkClicks: 0, addToCart: 0, purchases: 0, conversations: 0, profileVisits: 0, engagements: 0, landingViews: 0, leads: 0 }
 
 type RawInsight = {
   date_start?: string
@@ -114,6 +140,11 @@ function toBase(r: RawInsight | undefined): Base {
     linkClicks: num(r.inline_link_clicks) || linkFromActions,
     addToCart: firstOf(r.actions, ADD_TO_CART),
     purchases: firstOf(r.actions, PURCHASE),
+    conversations: firstOf(r.actions, CONVERSATIONS),
+    profileVisits: firstOf(r.actions, PROFILE_VISITS),
+    engagements: firstOf(r.actions, ENGAGEMENTS),
+    landingViews: firstOf(r.actions, LANDING_VIEWS),
+    leads: firstOf(r.actions, LEADS),
   }
 }
 
@@ -171,6 +202,8 @@ export type StructNode = {
   start: string | null
   end: string | null
   objective?: string | null
+  /** Tipo de resultado pelo objetivo + metas/destinos dos conjuntos (conjuntos e anúncios herdam da campanha). */
+  kind?: Kind
   thumbnail?: string | null
   accountId: string
   metrics: Metrics
@@ -178,7 +211,7 @@ export type StructNode = {
 }
 
 type RawCampaign = { id: string; name?: string; effective_status?: string; daily_budget?: string; lifetime_budget?: string; objective?: string; start_time?: string; stop_time?: string }
-type RawAdset = RawCampaign & { campaign_id?: string; end_time?: string }
+type RawAdset = RawCampaign & { campaign_id?: string; end_time?: string; optimization_goal?: string; destination_type?: string }
 type RawAd = { id: string; name?: string; effective_status?: string; adset_id?: string; campaign_id?: string; creative?: { thumbnail_url?: string; image_url?: string } }
 
 const money = (cents: string | undefined, suffix: string) => (cents && /^\d+$/.test(cents) && cents !== '0' ? `R$ ${(Number(cents) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}` : null)
@@ -200,7 +233,7 @@ export async function fetchStructure(token: string, actId: string, since: string
   const range = JSON.stringify({ since, until })
   const [campaigns, adsets, ads, insights] = await Promise.all([
     listAll<RawCampaign>(`${G()}/${actId}/campaigns?${authParams(token, { fields: 'id,name,effective_status,daily_budget,lifetime_budget,objective,start_time,stop_time', limit: '200' })}`, 5),
-    listAll<RawAdset>(`${G()}/${actId}/adsets?${authParams(token, { fields: 'id,name,campaign_id,effective_status,daily_budget,lifetime_budget,start_time,end_time', limit: '300' })}`, 5),
+    listAll<RawAdset>(`${G()}/${actId}/adsets?${authParams(token, { fields: 'id,name,campaign_id,effective_status,daily_budget,lifetime_budget,start_time,end_time,optimization_goal,destination_type', limit: '300' })}`, 5),
     listAll<RawAd>(`${G()}/${actId}/ads?${authParams(token, { fields: 'id,name,adset_id,campaign_id,effective_status,creative{thumbnail_url,image_url}', limit: '300', thumbnail_width: '160', thumbnail_height: '160' })}`, 5),
     listAll<RawInsight>(`${G()}/${actId}/insights?${authParams(token, { level: 'ad', fields: `ad_id,${INSIGHT_FIELDS}`, time_range: range, limit: '500' })}`, 6),
   ])
@@ -250,8 +283,20 @@ export async function fetchStructure(token: string, actId: string, since: string
     baseByCampaign.set(camp, addBase(baseByCampaign.get(camp) ?? ZERO, base))
   }
 
+  const goals = new Map<string, { g: string[]; d: string[] }>()
+  for (const s of adsets) {
+    const cur = goals.get(s.campaign_id ?? '_') ?? { g: [], d: [] }
+    if (s.optimization_goal) cur.g.push(s.optimization_goal)
+    if (s.destination_type) cur.d.push(s.destination_type)
+    goals.set(s.campaign_id ?? '_', cur)
+  }
+  const withKind = (list: StructNode[] | undefined, kind: Kind): StructNode[] =>
+    (list ?? []).map((n) => ({ ...n, kind, children: n.children ? withKind(n.children, kind) : undefined }))
+
   return sortNodes(
-    campaigns.map((c) => ({
+    campaigns.map((c) => {
+      const kind = classifyCampaign(c.objective, goals.get(c.id)?.g, goals.get(c.id)?.d)
+      return {
       id: c.id,
       level: 'campaign' as const,
       name: (c.name || c.id).slice(0, 160),
@@ -260,10 +305,12 @@ export async function fetchStructure(token: string, actId: string, since: string
       start: c.start_time ?? null,
       end: c.stop_time ?? null,
       objective: c.objective ?? null,
+      kind,
       accountId: actId,
       metrics: finalize(baseByCampaign.get(c.id) ?? ZERO),
-      children: sortNodes(setsByCampaign.get(c.id) ?? []),
-    })),
+      children: withKind(sortNodes(setsByCampaign.get(c.id) ?? []), kind),
+      }
+    }),
   )
 }
 

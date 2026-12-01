@@ -135,6 +135,7 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
         sales_spend_month: 0,
         sales_revenue_month: 0,
         sales_purchases_month: 0,
+        campaign_results: [],
       }
       byExt.set(a.external_account_id, { ...a, ...(extra ?? base), meta_business_id: src.metaBusinessId })
     })
@@ -171,7 +172,12 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
   })
 
   for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await db.from('ad_accounts').upsert(rows.slice(i, i + 200), { onConflict: 'workspace_id,platform,external_account_id' })
+    const batch = rows.slice(i, i + 200)
+    let { error } = await db.from('ad_accounts').upsert(batch, { onConflict: 'workspace_id,platform,external_account_id' })
+    // Banco sem a migration 20261201120000 (campaign_results): salva o resto mesmo assim.
+    if (error && missingResultsColumn(error)) {
+      ;({ error } = await db.from('ad_accounts').upsert(batch.map(withoutResults), { onConflict: 'workspace_id,platform,external_account_id' }))
+    }
     if (error) throw new MetaError(`Não consegui salvar as contas (${error.code ?? 'erro'}). Confira se as migrations foram aplicadas.`)
   }
 
@@ -191,6 +197,7 @@ const EMPTY_ENRICHMENT: AccountEnrichment = {
   sales_spend_month: 0,
   sales_revenue_month: 0,
   sales_purchases_month: 0,
+  campaign_results: [],
 }
 
 /**
@@ -223,11 +230,10 @@ export async function refreshWatchedMeta(db: SupabaseClient, workspaceId: string
       const acc = await fetchAdAccount(token, graphVersion(), row.external_account_id as string)
       const extra = acc.status === 'active' ? await enrichAccount(token, acc.external_account_id).catch(() => null) : EMPTY_ENRICHMENT
       const { access_kind: _a, owner_business_id: _b, ...fields } = acc
-      const { error } = await db
-        .from('ad_accounts')
-        .update({ ...fields, ...(extra ?? {}), last_synced_at: now, sync_error: null })
-        .eq('workspace_id', workspaceId)
-        .eq('id', row.id)
+      const patch = { ...fields, ...(extra ?? {}), last_synced_at: now, sync_error: null }
+      const save = (p: Record<string, unknown>) => db.from('ad_accounts').update(p).eq('workspace_id', workspaceId).eq('id', row.id)
+      let { error } = await save(patch)
+      if (error && missingResultsColumn(error)) ({ error } = await save(withoutResults(patch)))
       if (error) errors.push(`${row.name}: não consegui salvar (${error.code ?? 'erro'}).`)
       else refreshed += 1
     } catch (e) {
@@ -237,4 +243,13 @@ export async function refreshWatchedMeta(db: SupabaseClient, workspaceId: string
     }
   })
   return { refreshed, errors, synced_at: now }
+}
+
+/** PostgREST sem a coluna campaign_results (migration ainda não aplicada). */
+function missingResultsColumn(e: { code?: string; message?: string }): boolean {
+  return (e.code === 'PGRST204' || e.code === '42703') && /campaign_results/.test(e.message ?? '')
+}
+function withoutResults<T extends Record<string, unknown>>(row: T): Omit<T, 'campaign_results'> {
+  const { campaign_results: _c, ...rest } = row
+  return rest
 }

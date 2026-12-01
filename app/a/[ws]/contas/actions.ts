@@ -85,3 +85,24 @@ export async function createClientAndLinkAction(ws: string, accountId: string, n
   if (!linked.ok) return linked
   return { ok: true, client }
 }
+
+const fundingSchema = z.enum(['pix', 'card']).nullable()
+
+/**
+ * Corrige manualmente como a conta é paga (Pix ou cartão) quando a Meta informa errado.
+ * null = volta a usar o que a Meta informa. A sincronização nunca sobrescreve esta escolha.
+ */
+export async function setFundingOverrideAction(ws: string, accountId: string, value: 'pix' | 'card' | null): Promise<{ ok: true } | Fail> {
+  const c = await managerCtx(ws)
+  if ('error' in c) return { ok: false, error: c.error! }
+  const v = fundingSchema.safeParse(value)
+  if (!idSchema.safeParse(accountId).success || !v.success) return { ok: false, error: 'Dados inválidos.' }
+  const { error } = await c.db.from('ad_accounts').update({ funding_override: v.data }).eq('workspace_id', c.workspace.id).eq('id', accountId)
+  if (error) {
+    return { ok: false, error: /funding_override/.test(error.message ?? '') ? 'Falta aplicar a atualização do banco (migration 20261201120000).' : 'Não consegui salvar a forma de pagamento.' }
+  }
+  await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'ad_account.funding_override', entityType: 'ad_account', entityId: accountId, metadata: { value: v.data } })
+  revalidatePath(`/a/${ws}/contas`)
+  revalidatePath(`/a/${ws}/visao-geral`)
+  return { ok: true }
+}

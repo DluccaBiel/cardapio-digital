@@ -57,6 +57,14 @@ export type MockClient = {
   purchases?: number
   /** Custo por resultado (compra) = gasto em vendas ÷ compras do pixel. */
   costPerResult?: number | null
+  /** Ticket médio = valor de conversão ÷ compras do pixel (campanhas de vendas). */
+  ticket?: number | null
+  /** Contas marcadas como Pix mas pós-pagas na Meta (pagamento manual): valor a pagar. */
+  pixDue?: number
+  /** Contas do cliente com a forma de pagamento (Meta x correção manual) — para corrigir Pix/cartão. */
+  fundingAccounts?: { id: string; name: string; meta: 'pix' | 'card' | 'unknown'; override: 'pix' | 'card' | null }[]
+  /** Resultados por campanha conforme o objetivo (vendas, conversas, perfil, tráfego…). */
+  campaigns?: import('../reports/campaign-results').CampaignSummary[]
   /** Conjuntos de anúncios ativos (campanhas rodando). */
   activeAdsets?: number
   /** Algum conjunto ativo sem data de término. */
@@ -72,6 +80,9 @@ export type MockAdAccount = {
   balance: number
   /** Cartão (pós-paga): gasto ainda não cobrado — não é dívida. */
   unbilled?: number
+  /** O que a Meta informa e a correção manual do painel (null = sem correção). */
+  fundingMeta?: 'pix' | 'card' | 'unknown'
+  fundingOverride?: 'pix' | 'card' | null
   spendTotal: number
   lastSync: string
   watched: boolean

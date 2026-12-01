@@ -7,6 +7,7 @@
  */
 import { brand } from '@undercut/brand'
 import { authParams, dialogBase, graphBase, graphGet, graphVersion, isGraphUrl, MetaError } from './graph'
+import { summarizeCampaigns, type AdsetGoal, type CampaignInsightRow, type CampaignSummary } from '../reports/campaign-results'
 
 export const META_SCOPES = ['ads_read', 'business_management'] as const
 
@@ -118,6 +119,8 @@ export type AccountEnrichment = {
   sales_spend_month: number
   sales_revenue_month: number
   sales_purchases_month: number
+  /** Resultados do mês por campanha, conforme o objetivo (vendas, conversas, perfil, tráfego…). */
+  campaign_results: CampaignSummary[]
 }
 
 /** Objetivos de campanha de vendas (ODAX novo + legados). */
@@ -133,7 +136,22 @@ export function pixelPurchase(list: ActionValue[] | undefined): number {
   return 0
 }
 
-type CampaignInsight = { objective?: string; spend?: string; actions?: ActionValue[]; action_values?: ActionValue[] }
+type CampaignInsight = CampaignInsightRow & { objective?: string; spend?: string; actions?: ActionValue[]; action_values?: ActionValue[] }
+
+/** Campos por campanha: objetivo + o necessário para o resultado de cada tipo. */
+const CAMPAIGN_FIELDS = 'campaign_id,campaign_name,objective,spend,impressions,reach,clicks,inline_link_clicks,actions,action_values'
+const ADSET_GOAL_FIELDS = 'campaign_id,optimization_goal,destination_type'
+
+/** Resultados por campanha de um período (Visão geral com período escolhido). */
+export async function fetchCampaignResults(token: string, actId: string, since: string, until: string): Promise<CampaignSummary[]> {
+  const [rows, adsets] = await Promise.all([
+    graphGet<{ data?: CampaignInsight[] }>(
+      `${G()}/${actId}/insights?${authParams(token, { level: 'campaign', fields: CAMPAIGN_FIELDS, time_range: JSON.stringify({ since, until }), limit: '500' })}`,
+    ),
+    graphGet<{ data?: AdsetGoal[] }>(`${G()}/${actId}/adsets?${authParams(token, { fields: ADSET_GOAL_FIELDS, limit: '300' })}`).catch(() => ({ data: [] as AdsetGoal[] })),
+  ])
+  return summarizeCampaigns(rows.data ?? [], adsets.data ?? [])
+}
 
 /** Soma do mês só das campanhas de vendas que tiveram compra no pixel. */
 export function summarizeSales(rows: CampaignInsight[]): { spend: number; revenue: number; purchases: number } {
@@ -170,20 +188,21 @@ export async function enrichAccount(token: string, actId: string): Promise<Accou
         limit: '62',
       })}`,
     ),
-    graphGet<{ data?: { end_time?: string; updated_time?: string; effective_status?: string }[] }>(
-      `${G()}/${actId}/adsets?${authParams(token, { fields: 'end_time,updated_time,effective_status', limit: '200' })}`,
+    graphGet<{ data?: ({ end_time?: string; updated_time?: string; effective_status?: string } & AdsetGoal)[] }>(
+      `${G()}/${actId}/adsets?${authParams(token, { fields: `end_time,updated_time,effective_status,${ADSET_GOAL_FIELDS}`, limit: '200' })}`,
     ),
     // Campanhas do mês (para separar as de vendas com pixel). Falha aqui não derruba o resto.
     graphGet<{ data?: CampaignInsight[] }>(
       `${G()}/${actId}/insights?${authParams(token, {
         level: 'campaign',
-        fields: 'objective,spend,actions,action_values',
+        fields: CAMPAIGN_FIELDS,
         time_range: JSON.stringify({ since: monthStart, until: today }),
         limit: '500',
       })}`,
     ).catch(() => ({ data: [] as CampaignInsight[] })),
   ])
   const sales = summarizeSales(campaigns.data ?? [])
+  const campaign_results = summarizeCampaigns(campaigns.data ?? [], adsets.data ?? [])
 
   let spend_month = 0
   let spend_yesterday = 0
@@ -230,6 +249,7 @@ export async function enrichAccount(token: string, actId: string): Promise<Accou
     sales_spend_month: sales.spend,
     sales_revenue_month: sales.revenue,
     sales_purchases_month: sales.purchases,
+    campaign_results,
   }
 }
 
