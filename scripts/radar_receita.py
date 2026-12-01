@@ -70,30 +70,50 @@ def phone(ddd, tel):
 def main():
     t0 = time.time()
     ds = latest_dataset()
-    base = f'hf://datasets/{ds}'
+    # URLs diretas (sem listar pasta) e um arquivo por vez: o Hugging Face limita leituras por IP (HTTP 429).
+    base = f'https://huggingface.co/datasets/{ds}/resolve/main'
     print(f'Base: {ds}')
     con = duckdb.connect()
     con.execute('INSTALL httpfs; LOAD httpfs;')
+    con.execute('SET http_retries = 8; SET http_retry_wait_ms = 4000; SET http_retry_backoff = 2;')
+    hf_token = os.environ.get('HF_TOKEN', '').strip()  # opcional: conta grátis do Hugging Face = limite maior
+    if hf_token:
+        safe = ''.join(ch for ch in hf_token if ch.isalnum() or ch in '_-')
+        con.execute(f"CREATE SECRET hf (TYPE http, BEARER_TOKEN '{safe}', SCOPE 'https://huggingface.co')")
+
+    def run(sql, what):
+        for attempt in range(8):
+            try:
+                return con.execute(sql)
+            except Exception as err:  # 429/queda de rede: espera e tenta de novo
+                if attempt == 7 or not any(k in str(err) for k in ('429', 'Too Many', 'HTTP', 'timeout', 'Timeout')):
+                    raise
+                wait = 60 * (attempt + 1)
+                print(f'  {what}: servidor ocupado, nova tentativa em {wait}s')
+                time.sleep(wait)
+
     goset = ', '.join(f"'{c}'" for c in ENTORNO_GO)  # constantes do código, sem entrada do usuário
-    con.execute(f"""
-        create temp table est as
-        select e.*, m.descricao as municipio_nome
-        from read_parquet('{base}/estabelecimentos/*.parquet') e
-        left join read_parquet('{base}/municipios/municipios.parquet') m on m.codigo = e.municipio
-        where e.cnae_fiscal_principal = '{CNAE}' and e.situacao_cadastral = '02'
-          and (e.uf = 'DF' or (e.uf = 'GO' and m.descricao in ({goset})))
-    """)
+    run(f"create temp table mun as select codigo, descricao from read_parquet('{base}/municipios/municipios.parquet')", 'municípios')
+    for i in range(10):
+        src = f"read_parquet('{base}/estabelecimentos/estabelecimentos{i}.parquet')"
+        sql = f"""select e.*, m.descricao as municipio_nome from {src} e left join mun m on m.codigo = e.municipio
+                  where e.cnae_fiscal_principal = '{CNAE}' and e.situacao_cadastral = '02'
+                    and (e.uf = 'DF' or (e.uf = 'GO' and m.descricao in ({goset})))"""
+        run(f'create temp table est as {sql}' if i == 0 else f'insert into est {sql}', f'estabelecimentos {i}')
+        print(f'  estabelecimentos {i + 1}/10 · {con.execute("select count(*) from est").fetchone()[0]} clínicas ({time.time() - t0:.0f}s)')
     n_est = con.execute('select count(*) from est').fetchone()[0]
     print(f'Clínicas ativas no DF/entorno: {n_est} ({time.time() - t0:.0f}s)')
-    emp = {r[0]: r[1:] for r in con.execute(f"""
-        select cnpj_basico, razao_social, capital_social, porte_empresa
-        from read_parquet('{base}/empresas/*.parquet') where cnpj_basico in (select cnpj_basico from est)""").fetchall()}
-    soc = {}
-    for b, nome in con.execute(f"""
-        select cnpj_basico, nome_socio from read_parquet('{base}/socios/*.parquet')
-        where identificador_socio = '2' and cnpj_basico in (select cnpj_basico from est)""").fetchall():
-        if len(soc.setdefault(b, [])) < 3:
-            soc[b].append(title(nome))
+    con.execute('create temp table bas as select distinct cnpj_basico from est')
+    emp, soc = {}, {}
+    for i in range(10):
+        for r in run(f"""select e.cnpj_basico, razao_social, capital_social, porte_empresa
+                         from read_parquet('{base}/empresas/empresas{i}.parquet') e semi join bas using (cnpj_basico)""", f'empresas {i}').fetchall():
+            emp[r[0]] = r[1:]
+        for b, nome in run(f"""select s.cnpj_basico, nome_socio from read_parquet('{base}/socios/socios{i}.parquet') s
+                               semi join bas using (cnpj_basico) where identificador_socio = '2'""", f'sócios {i}').fetchall():
+            if len(soc.setdefault(b, [])) < 3:
+                soc[b].append(title(nome))
+    print(f'Empresas: {len(emp)} · com sócios: {len(soc)} ({time.time() - t0:.0f}s)')
 
     leads, seen = [], set()
     cols = [d[0] for d in con.execute('select * from est limit 0').description]
