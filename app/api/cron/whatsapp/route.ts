@@ -1,5 +1,6 @@
-import { timingSafeEqual } from 'node:crypto'
+import { cronAuthorized as authorized } from '@/lib/cron/auth'
 import { createAdminClient } from '@/lib/supabaseAdmin'
+import { leadsTick } from '@/lib/leads/queue'
 import { whatsappTick } from '@/lib/whatsapp/dispatch'
 
 export const dynamic = 'force-dynamic'
@@ -7,16 +8,6 @@ export const maxDuration = 60
 
 /** Tempo de trabalho por chamada (deixa folga para o limite da função). */
 const BUDGET_MS = 50_000
-
-function authorized(req: Request): boolean {
-  const secret = process.env.CRON_SECRET?.trim()
-  if (!secret) return false
-  const url = new URL(req.url)
-  const given = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '') || req.headers.get('x-cron-secret') || url.searchParams.get('key') || ''
-  const a = Buffer.from(given)
-  const b = Buffer.from(secret)
-  return a.length === b.length && timingSafeEqual(a, b)
-}
 
 /**
  * GET/POST /api/cron/whatsapp — ciclo de envio sem robô: agendamentos de relatório vencidos, fila dos
@@ -46,7 +37,18 @@ async function handle(req: Request) {
       console.error('[cron/whatsapp] falha no workspace', ws.slice(0, 8), e instanceof Error ? e.message : 'erro') // sem dados sensíveis
     }
   }
-  return Response.json({ ok: true, workspaces: ids.length, results })
+  // Prospecção: uma ficha de lead por vez (janela/limite/intervalo ficam em leadsTick).
+  const leads: Record<string, { sent: number; sourced: number; note: string | null }> = {}
+  const { data: prospecting } = await db.from('sdr_settings').select('workspace_id').eq('radar_enabled', true)
+  for (const { workspace_id: ws } of prospecting ?? []) {
+    if (Date.now() > deadline - 8_000) break
+    try {
+      leads[String(ws).slice(0, 8)] = await leadsTick(db, ws as string)
+    } catch (e) {
+      console.error('[cron/leads] falha no workspace', String(ws).slice(0, 8), e instanceof Error ? e.message : 'erro')
+    }
+  }
+  return Response.json({ ok: true, workspaces: ids.length, results, leads })
 }
 
 export const GET = handle

@@ -3,7 +3,8 @@
 #   1. Gera as chaves (uma vez) em infra\evolution-local\.env  — nunca são exibidas nem commitadas
 #   2. Sobe a Evolution API + Postgres no Docker
 #   3. Abre um túnel gratuito (cloudflared) para a Vercel alcançar o seu PC
-#   4. Cadastra EVOLUTION_API_URL e EVOLUTION_API_KEY na Vercel (Production) e faz o redeploy
+#   4. Cadastra EVOLUTION_API_URL, EVOLUTION_API_KEY e CRON_TICK_SECRET na Vercel (Production) e faz o redeploy
+#   5. Relógio: chama /api/cron/whatsapp a cada 1 min (relatórios agendados + fichas do Radar de leads)
 #
 # Uso (na pasta do projeto):  powershell -ExecutionPolicy Bypass -File infra\evolution-local\iniciar-whatsapp.ps1
 # Deixe esta janela aberta. Fechar = túnel cai = o Undercut perde o WhatsApp até rodar de novo.
@@ -41,6 +42,12 @@ if (-not (Test-Path $envFile)) {
 $vars = @{}
 Get-Content $envFile | ForEach-Object { if ($_ -match '^([A-Z_]+)=(.+)$') { $vars[$matches[1]] = $matches[2] } }
 $apiKey = $vars['EVOLUTION_API_KEY']
+if (-not $vars['CRON_TICK_SECRET']) {
+  $bytes3 = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes3)
+  $vars['CRON_TICK_SECRET'] = ([BitConverter]::ToString($bytes3) -replace '-', '').ToLower()
+  "CRON_TICK_SECRET=$($vars['CRON_TICK_SECRET'])" | Add-Content -Path $envFile -Encoding ascii
+}
+$tick = $vars['CRON_TICK_SECRET']
 
 # 2) Evolution API
 Write-Step 'Subindo a Evolution API (a primeira vez baixa as imagens, pode levar alguns minutos)'
@@ -68,13 +75,15 @@ Write-Host "Túnel: $url" -ForegroundColor Green
 
 # 4) Vercel (Production) + redeploy
 Write-Step 'Configurando a Vercel (Production)'
-foreach ($name in 'EVOLUTION_API_URL', 'EVOLUTION_API_KEY') {
+foreach ($name in 'EVOLUTION_API_URL', 'EVOLUTION_API_KEY', 'CRON_TICK_SECRET') {
   npx vercel env rm $name production --yes *> $null
 }
 $url | npx vercel env add EVOLUTION_API_URL production *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Não consegui gravar EVOLUTION_API_URL na Vercel (rode "npx vercel login" e tente de novo).' }
 $apiKey | npx vercel env add EVOLUTION_API_KEY production *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Não consegui gravar EVOLUTION_API_KEY na Vercel.' }
+$tick | npx vercel env add CRON_TICK_SECRET production *> $null
+if ($LASTEXITCODE -ne 0) { throw 'Não consegui gravar CRON_TICK_SECRET na Vercel.' }
 Write-Host 'Variáveis gravadas (valores não exibidos).' -ForegroundColor Green
 
 Write-Step 'Redeploy de produção (cerca de 1 min)'
@@ -83,4 +92,19 @@ if ($LASTEXITCODE -ne 0) { throw 'O redeploy falhou — veja a mensagem acima.' 
 
 Write-Host "`nPRONTO. Abra https://undercuthub.vercel.app -> Relatórios -> Conexões -> Gerar QR code." -ForegroundColor Green
 Write-Host 'Deixe esta janela aberta enquanto usa o WhatsApp. Ctrl+C encerra o túnel.' -ForegroundColor Yellow
-Wait-Process -Id $tunnel.Id
+
+# 5) Relógio: 1 chamada por minuto (relatórios agendados e uma ficha do Radar quando for a hora).
+Write-Step 'Relógio ligado (a cada 1 min)'
+$headers = @{ Authorization = "Bearer $tick" }
+while (-not $tunnel.HasExited) {
+  try {
+    $r = Invoke-RestMethod -Uri 'https://undercuthub.vercel.app/api/cron/whatsapp' -Headers $headers -Method Post -TimeoutSec 70
+    $fichas = 0; $nota = ''
+    if ($r.leads) { foreach ($p in $r.leads.PSObject.Properties) { $fichas += [int]$p.Value.sent; if ($p.Value.note) { $nota = $p.Value.note } } }
+    $rel = 0; if ($r.results) { foreach ($p in $r.results.PSObject.Properties) { $rel += [int]$p.Value.sent } }
+    Write-Host ("[{0:HH:mm}] relatórios enviados: {1} · fichas: {2} {3}" -f (Get-Date), $rel, $fichas, $nota)
+  } catch {
+    Write-Host ("[{0:HH:mm}] relógio: sem resposta do Undercut ({1})" -f (Get-Date), $_.Exception.Message) -ForegroundColor Yellow
+  }
+  Start-Sleep -Seconds 60
+}

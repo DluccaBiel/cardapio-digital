@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useMemo, useState, useTransition, type ReactNode } from 'react'
 import { AtSign, Globe, Loader2, Search, Sparkles, X } from 'lucide-react'
 import type { ProspectClient } from '../../../lib/db/prospects'
 import { researchClientAction } from '../../../app/a/[ws]/clientes-prospecao/actions'
@@ -23,7 +23,7 @@ import {
 
 type ResearchResult = Extract<Awaited<ReturnType<typeof researchClientAction>>, { ok: true }>['data']
 
-export function ProspectScreen({ ws, clients, missingColumns }: { ws: string; clients: ProspectClient[]; missingColumns: boolean }) {
+export function ProspectScreen({ ws, clients, missingColumns, radar }: { ws: string; clients: ProspectClient[]; missingColumns: boolean; radar?: ReactNode }) {
   const [niche, setNiche] = useState<NicheFilter>('all')
   const [status, setStatus] = useState<'all' | ProspectClient['status']>('all')
   const [site, setSite] = useState<TriState>('all')
@@ -79,6 +79,8 @@ export function ProspectScreen({ ws, clients, missingColumns }: { ws: string; cl
           />
         }
       />
+
+      {radar}
 
       {missingColumns && <MissingColumnsNotice />}
 

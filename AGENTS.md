@@ -181,6 +181,14 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Sem migration: `worker_seen_at` = "última verificação real no servidor do WhatsApp". SDR WhatsApp ainda usa o robô.
 - **Menu Disparos desativado (29/11/2026)**: `DISPAROS_ENABLED = false` em `lib/features.ts` — some do menu, `/disparos` redireciona para Relatórios, SDR não oferece "enviar para Disparos" e o ciclo não envia campanhas. A conexão do WhatsApp fica só em **Relatórios → Conexões**. Religar = trocar para `true`.
 
+## 🎯 Radar de leads odontológicos (menu Prospecção, desde 30/11/2026)
+
+- O radar **nunca fala com a clínica**: manda para o SEU Gmail uma ficha por vez (BANT, abertura para ligação e WhatsApp, botões Ligar/WhatsApp, "Marcar como atendido"). Ponte de e-mail: Apps Script `infra/fichas-leads` (`npm run fichas:configurar`; Vercel `LEADS_MAIL_URL`/`LEADS_MAIL_TOKEN`).
+- Config própria em `sdr_settings.radar_*` (migration `20261130120000_lead_radar.sql`) — **não** usar `prospect_enabled` (liga o robô do SDR a mandar WhatsApp sozinho). Padrão: seg–sex 10h–18h, 30/dia (máx. 50 = cota do Gmail), espaçado (janela/limite). Começa desligado.
+- Fila: `lib/leads/queue.ts` (`leadsTick`, chamado por `/api/cron/whatsapp`; reserva atômica `novo → na_fila`; pula telefones de clientes). Status: Na base → Ficha enviada → Atendido / Descartado. Link do e-mail: `/api/leads/{id}/atendido?s=<HMAC>` (GET confirma, POST marca).
+- Fontes: Google Places (`GOOGLE_PLACES_API_KEY`, por região do DF/entorno, 1×/7 dias cada) e base aberta da Receita (`npm run radar:importar -- --conferir`; zips baixados pelo usuário em `infra/receita/dados/`, gitignored; envia a `/api/leads/import` com `CRON_TICK_SECRET`). Leads do radar não usam `prospect_searches`/`search_id`.
+- Relógio: `iniciar-whatsapp.ps1` cria `CRON_TICK_SECRET` (em `infra/evolution-local/.env` + Vercel) e chama `/api/cron/whatsapp` a cada 1 min.
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.

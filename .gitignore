@@ -68,3 +68,6 @@ infra/evolution-local/tunel.log
 # Fichas de leads (Apps Script) — token e publicação locais
 infra/fichas-leads/zz_token.js
 infra/fichas-leads/.deploy.json
+
+# Base aberta da Receita (CNPJ) baixada para o Radar — dados de terceiros, nunca commitar
+infra/receita/
