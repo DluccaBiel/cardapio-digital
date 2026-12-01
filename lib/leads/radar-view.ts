@@ -48,14 +48,22 @@ export async function loadRadarView(db: SupabaseClient, ws: string): Promise<Rad
       }
     : DEFAULTS
 
-  const { data } = await db
-    .from('prospect_leads')
-    .select('id, name, phone, city, uf, website, status, qualification, found_at')
-    .eq('workspace_id', ws)
-    .eq('niche', 'health')
-    .ilike('category', '%odont%')
-    .order('found_at', { ascending: false })
-    .limit(2000)
+  // O Supabase devolve no máximo 1000 linhas por consulta: busca em páginas (até 10 mil clínicas).
+  const PAGE = 1000
+  const data: Record<string, unknown>[] = []
+  for (let from = 0; from < 10_000; from += PAGE) {
+    const { data: page } = await db
+      .from('prospect_leads')
+      .select('id, name, phone, city, uf, website, status, qualification, found_at')
+      .eq('workspace_id', ws)
+      .eq('niche', 'health')
+      .ilike('category', '%odont%')
+      .order('found_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1)
+    data.push(...(page ?? []))
+    if (!page || page.length < PAGE) break
+  }
   const today = Date.parse(spDayStartIso())
   const leads: RadarLead[] = (data ?? []).map((r) => {
     const q = (r.qualification ?? {}) as Record<string, unknown>
