@@ -151,7 +151,7 @@ def main():
         print('Conferência apenas — nada foi enviado.')
         return
 
-    secret = os.environ.get('RADAR_TICK_SECRET', '').strip()
+    secret = os.environ.get('RADAR_TICK_SECRET', '').strip().strip(chr(0xFEFF)).strip()  # PowerShell pode gravar BOM
     if not secret:
         raise SystemExit('Falta RADAR_TICK_SECRET.')
     created = 0

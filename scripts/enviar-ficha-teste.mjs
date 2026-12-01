@@ -1,4 +1,4 @@
-// Envia UMA ficha de lead de TESTE para o seu Gmail (via Apps Script "Undercut — Fichas de leads").
+// Envia UMA ficha de lead de TESTE para o seu Gmail e a equipe fixa (UNDERCUT_DESTINATARIOS_) (via Apps Script "Undercut — Fichas de leads").
 // Usa um consultório odontológico real do DF com telefone público no OpenStreetMap (dados abertos).
 // Uso: npm run fichas:teste   (depois de npm run fichas:configurar e de autorizar no editor)
 import { readFileSync } from 'node:fs'
@@ -57,6 +57,6 @@ const res = await fetch(deploy.url, { method: 'POST', headers: { 'Content-Type':
 const body = await res.text()
 let json = null
 try { json = JSON.parse(body) } catch {}
-if (json?.ok) console.log(`Enviado para o seu Gmail: "${mail.subject}" (restam ${json.restanteHoje} envios hoje).`)
+if (json?.ok) console.log(`Enviado (você + equipe do zz_token.js): "${mail.subject}" (restam ${json.restanteHoje} envios hoje).`)
 else if (/autoriza|authoriz|permission|permiss/i.test(body)) console.error('O Google ainda não autorizou o envio: no editor, escolha "autorizar" e clique em Executar. Depois rode de novo.')
 else console.error('Falhou:', json?.error || `HTTP ${res.status}`)
