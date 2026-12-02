@@ -204,6 +204,7 @@ export function OverviewScreen({
   workspaceName,
   ws,
   canSync = false,
+  canRead = canSync,
   lastSyncedAt = null,
 }: {
   initialClients: MockClient[]
@@ -213,6 +214,8 @@ export function OverviewScreen({
   /** Sem `ws` (rota /demo): nada é salvo nem sincronizado. */
   ws?: string
   canSync?: boolean
+  /** Pode consultar números (período e atualização das contas), mesmo sem poder editar. */
+  canRead?: boolean
   lastSyncedAt?: string | null
 }) {
   const router = useRouter()
@@ -222,13 +225,29 @@ export function OverviewScreen({
   // Ao abrir a tela: puxa as contas da Meta (novas contas aparecem no fim, em azul).
   // Evita repetir em menos de AUTO_SYNC_MIN minutos (a Meta limita chamadas).
   useEffect(() => {
-    if (!ws || !canSync) return
+    if (!ws || !canRead) return
     const age = lastSyncedAt ? Date.now() - new Date(lastSyncedAt).getTime() : Infinity
     if (age < AUTO_SYNC_MIN * 60_000) return
     let alive = true
     setAutoSync('running')
+    // Sem Facebook próprio (ou acesso "só ver"): atualiza só as contas que a pessoa já vê.
+    const refreshOnly = () =>
+      refreshWatchedAction(ws)
+        .then((r) => {
+          if (!alive) return
+          setAutoSync('done')
+          if (r.ok) router.refresh()
+        })
+        .catch(() => alive && setAutoSync('done'))
+    if (!canSync) {
+      void refreshOnly()
+      return () => {
+        alive = false
+      }
+    }
     syncMetaAction(ws).then((res) => {
       if (!alive) return
+      if (!res.ok) return void refreshOnly()
       setAutoSync('done')
       if (res.ok) {
         if (res.created) setToast(`${res.created} conta(s) nova(s) da Meta — aparecem no fim da lista, em azul.`)
@@ -249,7 +268,7 @@ export function OverviewScreen({
     const tick = async () => {
       if (document.hidden) return // aba em segundo plano: espera voltar
       setRefreshing(true)
-      if (canSync) {
+      if (canRead) {
         const res = await refreshWatchedAction(ws).catch(() => null)
         if (alive && res && !res.ok) setToast(res.error)
         else if (alive && res?.ok && res.errors.length) setToast(`Atualizado com avisos: ${res.errors[0]}`)
@@ -270,7 +289,7 @@ export function OverviewScreen({
       document.removeEventListener('visibilitychange', onVisible)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ws, canSync])
+  }, [ws, canRead])
   const refreshedAtRef = useRef<Date | null>(null)
   useEffect(() => {
     refreshedAtRef.current = refreshedAt ?? (lastSyncedAt ? new Date(lastSyncedAt) : new Date())
@@ -363,7 +382,7 @@ export function OverviewScreen({
     [period, month, customFrom, customTo],
   )
   const rangeKey = `${range.since}|${range.until}`
-  const useSynced = isDefaultMonth(period as RangePeriod, month) || !ws || !canSync
+  const useSynced = isDefaultMonth(period as RangePeriod, month) || !ws || !canRead
   useEffect(() => {
     if (useSynced) {
       setRangeData(null)
@@ -387,7 +406,7 @@ export function OverviewScreen({
       window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeKey, useSynced, ws, canSync])
+  }, [rangeKey, useSynced, ws, canRead])
   const clients = useMemo(() => {
     if (useSynced || !rangeData || rangeData.key !== rangeKey) return baseClients
     return baseClients.map((client) => {

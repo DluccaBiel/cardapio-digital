@@ -9,7 +9,9 @@
  * leitura do token com a service role (tabela sem acesso para usuários).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { managedAccess } from '../access'
 import { createAdminClient } from '../supabaseAdmin'
+import { accountTokens } from './tokens'
 import { decryptToken } from './crypto'
 import { enrichAccount, type AccountEnrichment } from './api'
 import { fetchAdAccount, fetchBusinessAdAccounts, graphVersion, MetaError, metaConfig, type MetaAdAccount } from './graph'
@@ -86,7 +88,7 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
       sources.push({ metaBusinessId: b.id, businessId: b.business_id, name: b.name, token })
     }
   } else {
-    const legacy = metaConfig()
+    const legacy = (await managedAccess(workspaceId)) ? null : metaConfig()
     if (!legacy) {
       throw new MetaError('Nenhum portfólio conectado. Conecte sua conta do Facebook em Configurações → Integrações e ative os portfólios.')
     }
@@ -208,20 +210,14 @@ const EMPTY_ENRICHMENT: AccountEnrichment = {
 export async function refreshWatchedMeta(db: SupabaseClient, workspaceId: string): Promise<{ refreshed: number; errors: string[]; synced_at: string }> {
   const now = new Date().toISOString()
   const errors: string[] = []
-  const [{ data: watched }, { data: businesses }] = await Promise.all([
-    db.from('ad_accounts').select('id, name, external_account_id, meta_business_id').eq('workspace_id', workspaceId).eq('platform', 'meta').eq('is_watched', true),
-    db.from('meta_businesses').select('id, connection_id').eq('workspace_id', workspaceId),
-  ])
+  const { data: watched } = await db.from('ad_accounts').select('id, name, external_account_id, meta_business_id').eq('workspace_id', workspaceId).eq('platform', 'meta').eq('is_watched', true)
   if (!watched || watched.length === 0) return { refreshed: 0, errors, synced_at: now }
 
-  const tokens = await workspaceTokens(workspaceId)
-  const anyToken = tokens.values().next().value ?? metaConfig()?.token ?? null
-  const connByBiz = new Map((businesses ?? []).map((b) => [b.id as string, b.connection_id as string]))
-  const tokenFor = (bizId: string | null) => (bizId && tokens.get(connByBiz.get(bizId) ?? '')) || anyToken
+  const tokenFor = await accountTokens(workspaceId)
 
   let refreshed = 0
   await pool(watched, 8, async (row) => {
-    const token = tokenFor(row.meta_business_id as string | null)
+    const token = tokenFor(row)
     if (!token) {
       errors.push(`${row.name}: sem conexão ativa com o Facebook.`)
       return

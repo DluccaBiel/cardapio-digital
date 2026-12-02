@@ -218,9 +218,16 @@ export async function sourceFromGoogle(db: SupabaseClient, ws: string, cfg: Lead
 }
 
 /** Um ciclo: completa a base se estiver acabando e envia a próxima ficha se estiver na hora. */
+async function isManaged(db: SupabaseClient, ws: string): Promise<boolean> {
+  const { data, error } = await db.from('workspace_accesses').select('id').eq('workspace_id', ws).maybeSingle()
+  return !error && Boolean(data)
+}
+
 export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: boolean; to?: string[] } = {}): Promise<LeadsTickResult> {
   const cfg = await readLeadsConfig(db, ws)
   const out: LeadsTickResult = { sent: 0, sourced: 0, note: null }
+  // O radar usa o e-mail da equipe do ADM: nunca roda em workspace de acesso.
+  if (await isManaged(db, ws)) return { ...out, note: 'Radar indisponível neste workspace.' }
   if (!cfg.enabled && !opts.force) return { ...out, note: 'Prospecção automática desligada.' }
 
   const dental = () => db.from('prospect_leads').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('niche', 'health').ilike('category', '%odont%')

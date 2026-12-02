@@ -24,6 +24,7 @@ import {
 import { cn, FieldLabel, Modal, TextInput, TextSelect, Toast } from '@/components/hub/ui'
 import { Btn, Empty } from '@/components/hub/menu/shared'
 import { ExtensionHub, type HubExtension } from '@/components/hub/extensions/ExtensionHub'
+import { AccessPanel, type SettingsAccess } from '@/components/hub/settings/AccessPanel'
 import { IntegrationsPanel, type MetaBusinessView, type MetaConnectionView } from '@/components/hub/settings/IntegrationsPanel'
 import {
   createClientAction,
@@ -86,9 +87,10 @@ function isOnline(i: Install | undefined): boolean {
   return Boolean(i.last_seen_at && Date.now() - new Date(i.last_seen_at).getTime() < 10 * 60_000)
 }
 
-type Tab = 'geral' | 'equipe' | 'clientes' | 'integracoes' | 'extensoes' | 'seguranca'
+type Tab = 'geral' | 'acessos' | 'equipe' | 'clientes' | 'integracoes' | 'extensoes' | 'seguranca'
 const TABS: { id: Tab; label: string; icon: typeof Settings }[] = [
   { id: 'geral', label: 'Visão geral', icon: Settings },
+  { id: 'acessos', label: 'Acessos', icon: KeyRound },
   { id: 'equipe', label: 'Equipe e acessos', icon: Users },
   { id: 'clientes', label: 'Clientes', icon: UserPlus },
   { id: 'integracoes', label: 'Integrações', icon: Plug },
@@ -106,6 +108,8 @@ export function SettingsScreen({
   shortUrl,
   members,
   invites = [],
+  accesses = null,
+  managed = false,
   clients,
   extensions,
   installs,
@@ -122,6 +126,10 @@ export function SettingsScreen({
   shortUrl: string
   members: SettingsMember[]
   invites?: SettingsInvite[]
+  /** Só o ADM recebe (null = não mostra a aba). */
+  accesses?: SettingsAccess[] | null
+  /** Workspace criado pelo ADM para alguém. */
+  managed?: boolean
   clients: SettingsClient[]
   extensions: HubExtension[]
   installs: Install[]
@@ -137,6 +145,7 @@ export function SettingsScreen({
 }) {
   const router = useRouter()
   const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => t.id === initialTab) ? (initialTab as Tab) : 'geral'))
+  const tabs = TABS.filter((t) => (t.id === 'acessos' ? accesses !== null : t.id === 'equipe' ? !managed || role === 'owner' : true))
   const [toast, setToast] = useState<string | null>(null)
   const [invite, setInvite] = useState(false)
   const [inviteLink, setInviteLink] = useState(false)
@@ -191,7 +200,7 @@ export function SettingsScreen({
       </div>
 
       <div role="tablist" aria-label="Configurações" className="mt-5 flex flex-wrap gap-1.5">
-        {TABS.map((t) => {
+        {tabs.map((t) => {
           const Icon = t.icon
           const active = tab === t.id
           return (
@@ -260,6 +269,8 @@ export function SettingsScreen({
           </div>
         </div>
       )}
+
+      {tab === 'acessos' && accesses && <AccessPanel ws={ws} accesses={accesses} clients={clients} flash={flash} />}
 
       {tab === 'equipe' && (
         <section className="uc-fade-up mt-4 rounded-3xl border border-white/[0.08] bg-[#0C0C0E] p-4 sm:p-5">
