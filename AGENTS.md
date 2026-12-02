@@ -191,6 +191,13 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - **Contato exclusivo** (02/12/2026): cada pessoa recebe o próprio e-mail, sem telefone, com links HMAC por lead+e-mail+canal (`lib/leads/contact.ts`, `/api/leads/{id}/contato`). GET só mostra; o 1º POST reserva (`na_fila → contatado`, `qualification.contato_por/contato_canal/enviada_para`) e os OUTROS recebem outra ficha na hora (respeita janela e limite diário). Publicar o Apps Script ANTES do hub (ação `equipe` + `messages`).
 - Relógio alternativo no PC: `iniciar-whatsapp.ps1` chama `/api/cron/whatsapp` a cada 1 min (usa a mesma chave do zz_token.js se existir).
 
+## 🔑 Acessos e painel do cliente (02/12/2026)
+
+- **Acessos** (Configurações → Acessos, só ADM = owner de workspace comum): cada pessoa ganha workspace próprio (`workspace_accesses`); link `/acesso/{token}` de uso único (só hash). Ver = `visualizador`; editar = `coordenador` (conecta o próprio Facebook). Menus em `lib/access-menus.ts`, conferidos no servidor (`getWorkspaceBySlug` + `x-uc-path` do middleware). Bloquear = sai de `members` + chaves revogadas. **Senha nunca é guardada/mostrada** (só a nova, gerada, uma vez).
+- Clientes emprestados = cópia (`client_shares`/`account_shares`); token da Meta sempre por `lib/meta/tokens.ts` (nunca `workspaceTokens` direto: conta não emprestada não pode usar a conexão do ADM).
+- **Painel** `/painel/{id.hmac}` (`lib/client-panel/`): público, cancelável, cache 10 min, próximos passos por regras. Trocar `META_TOKEN_KEY` invalida os links.
+- Teste local: `node scripts/e2e-acessos.mjs` (39/39). Migration `20261202120000_accesses_and_panels.sql`.
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.
