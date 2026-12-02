@@ -3,9 +3,9 @@
 import { z } from 'zod'
 import { getWorkspaceBySlug } from '../../../../../lib/db/workspaces'
 import { spDate } from '../../../../../lib/meta/api'
-import { MetaError, metaConfig } from '../../../../../lib/meta/graph'
+import { MetaError } from '../../../../../lib/meta/graph'
 import { addBase, fetchAccountSeries, fetchStatuses, fetchStructure, finalize, ZERO, type DayPoint, type Metrics, type StructNode } from '../../../../../lib/meta/insights'
-import { workspaceTokens } from '../../../../../lib/meta/sync'
+import { accountTokens } from '../../../../../lib/meta/tokens'
 import { createServerClient } from '../../../../../lib/supabaseServer'
 
 /**
@@ -64,12 +64,7 @@ async function clientCtx(ws: string, clientId: string): Promise<Ctx | { error: s
   if (accounts.some((a) => a.is_watched)) accounts = accounts.filter((a) => a.is_watched)
   if (accounts.length === 0) return { error: 'Este cliente ainda não tem conta de anúncio vinculada. Vincule em Contas de anúncio.' }
 
-  const tokens = await workspaceTokens(workspace.id)
-  const { data: biz } = await db.from('meta_businesses').select('id, connection_id').eq('workspace_id', workspace.id)
-  const connByBiz = new Map((biz ?? []).map((b) => [b.id as string, b.connection_id as string]))
-  const legacy = metaConfig()?.token ?? null
-  const any = tokens.values().next().value ?? legacy
-  const tokenFor = (a: Account) => (a.meta_business_id ? tokens.get(connByBiz.get(a.meta_business_id) ?? '') ?? any ?? null : legacy ?? any ?? null)
+  const tokenFor = await accountTokens(workspace.id)
   return { accounts, tokenFor, clientName: client.name }
 }
 

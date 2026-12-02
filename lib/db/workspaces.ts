@@ -1,3 +1,6 @@
+import { headers } from 'next/headers'
+import { managedAccess } from '../access'
+import { allowedSections, sectionOf } from '../access-menus'
 import { createServerClient } from '../supabaseServer'
 import { COLLABORATOR_ROLE } from '../workspace-role'
 
@@ -42,10 +45,16 @@ export async function getUserWorkspaces(): Promise<WorkspaceMembership[]> {
  */
 export async function getWorkspaceBySlug(
   slug: string,
-  opts: { allowCollaborator?: boolean } = {},
+  opts: { allowCollaborator?: boolean; anySection?: boolean } = {},
 ): Promise<(Workspace & { role: string }) | null> {
   const list = await getUserWorkspaces()
   const found = list.find((w) => w.slug === slug) ?? null
   if (found && found.role === COLLABORATOR_ROLE && !opts.allowCollaborator) return null
+  // Acesso criado pelo ADM: só as seções liberadas (o dono do workspace é o ADM e vê tudo).
+  if (found && found.role !== 'owner' && !opts.anySection) {
+    const access = await managedAccess(found.id)
+    const section = sectionOf(headers().get('x-uc-path') ?? '')
+    if (access && section && !allowedSections(access.menus, access.can_edit).includes(section)) return null
+  }
   return found
 }

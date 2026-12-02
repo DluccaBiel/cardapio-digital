@@ -3,6 +3,8 @@ import { getUserWorkspaces, getWorkspaceBySlug } from '../../../lib/db/workspace
 import { createServerClient } from '../../../lib/supabaseServer'
 import { appEnvLabel } from '../../../lib/demo'
 import { loadClientIndex } from '../../../lib/db/overview'
+import { managedAccess } from '../../../lib/access'
+import { allowedSections } from '../../../lib/access-menus'
 import { HubShell } from '../../../components/hub/HubShell'
 
 const ONLINE_MS = 10 * 60_000
@@ -51,9 +53,10 @@ export default async function WorkspaceLayout({
   const { data: userData } = await supabase.auth.getUser()
   if (!userData.user) redirect('/login')
 
-  const current = await getWorkspaceBySlug(ws, { allowCollaborator: true })
+  const current = await getWorkspaceBySlug(ws, { allowCollaborator: true, anySection: true })
   if (!current) notFound()
 
+  const access = current.role === 'owner' ? null : await managedAccess(current.id)
   const isCollaborator = current.role === 'colaborador'
   const [workspaces, live, clientIndex] = await Promise.all([
     getUserWorkspaces(),
@@ -67,6 +70,7 @@ export default async function WorkspaceLayout({
     <HubShell
       workspace={{ name: current.name, slug: current.slug }}
       role={current.role}
+      sections={access ? allowedSections(access.menus, access.can_edit) : null}
       workspaces={workspaces.map((workspace) => ({ name: workspace.name, slug: workspace.slug, role: workspace.role }))}
       userInitial={initial}
       basePath={`/a/${current.slug}`}

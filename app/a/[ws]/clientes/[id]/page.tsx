@@ -59,6 +59,7 @@ export default async function ClientPage({ params, searchParams }: { params: { w
     <ClientScreen
       ws={params.ws}
       header={header}
+      canShare={['owner', 'coordenador'].includes(workspace.role)}
       canSync={['owner', 'coordenador'].includes(workspace.role)}
       initialTab={searchParams.tab === 'campanhas' || searchParams.tab === 'criativos' ? searchParams.tab : 'metricas'}
     />

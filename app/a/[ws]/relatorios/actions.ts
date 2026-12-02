@@ -42,7 +42,7 @@ export async function previewAction(ws: string, input: unknown): Promise<{ ok: t
   if (!p.success) return fail('Pedido inválido.')
   const accounts = await loadAccounts(c.db, c.workspace.id, p.data.accountIds).catch(() => null)
   if (!accounts) return fail('Não consegui ler as contas de anúncio.')
-  const tokenFor = await tokenResolver(c.db, c.workspace.id)
+  const tokenFor = await tokenResolver(c.workspace.id)
   const items = await pool(p.data.accountIds, 4, async (id): Promise<PreviewItem> => {
     const account = accounts.find((a) => a.id === id)
     if (!account) return { adAccountId: id, source: null, error: 'Conta não encontrada.' }

@@ -31,6 +31,13 @@ export async function createWorkspace(prev: CreateWorkspaceState, formData: Form
   const user = userData.user
   if (!user) return { error: 'Sessão expirada. Faça login novamente.' }
 
+  // Só o ADM cria acessos: quem não é dono de nenhum workspace entra por convite (o primeiro da instalação é livre).
+  const { data: owned } = await createAdminClient().from('members').select('id').eq('user_id', user.id).eq('role', 'owner').limit(1)
+  if (!owned?.length) {
+    const { count, error } = await createAdminClient().from('workspaces').select('id', { count: 'exact', head: true })
+    if (error || (count ?? 1) > 0) return { error: 'Sua conta não tem um workspace liberado. Peça um link de acesso ao administrador.' }
+  }
+
   // Bootstrap do primeiro workspace: usa service role (o RLS impede o membro inicial de entrar como dono por RLS comum)
   const admin = createAdminClient()
 

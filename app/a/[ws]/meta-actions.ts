@@ -10,6 +10,8 @@ import { MetaError } from '../../../lib/meta/graph'
 import { fetchAccountTotals } from '../../../lib/meta/insights'
 import { isDay } from '../../../lib/overview-range'
 import { refreshWatchedMeta, syncWorkspaceMeta, workspaceTokens, type SyncSummary } from '../../../lib/meta/sync'
+import { accountTokens } from '../../../lib/meta/tokens'
+import { managedAccess } from '../../../lib/access'
 import { createAdminClient } from '../../../lib/supabaseAdmin'
 import { createServerClient } from '../../../lib/supabaseServer'
 
@@ -24,6 +26,17 @@ async function managerCtx(ws: string) {
   const { data: u } = await db.auth.getUser()
   if (!u.user) return { error: 'Sessão expirada. Entre de novo.' } as const
   return { workspace, db, userId: u.user.id } as const
+}
+
+/** Leitura de números: dono/coordenador, ou quem tem acesso "só ver" criado pelo ADM (grava só a atualização das contas). */
+async function readerCtx(ws: string) {
+  const workspace = await getWorkspaceBySlug(ws)
+  if (workspace?.role === 'visualizador' && (await managedAccess(workspace.id))) {
+    const { data: u } = await createServerClient().auth.getUser()
+    if (!u.user) return { error: 'Sessão expirada. Entre de novo.' } as const
+    return { workspace, db: createAdminClient(), userId: u.user.id } as const
+  }
+  return managerCtx(ws)
 }
 
 function refresh(ws: string) {
@@ -54,7 +67,7 @@ export async function syncMetaAction(ws: string): Promise<({ ok: true } & SyncSu
 
 /** Atualização automática (a cada 5 min na Visão geral): só as contas acompanhadas. */
 export async function refreshWatchedAction(ws: string): Promise<{ ok: true; refreshed: number; errors: string[]; synced_at: string } | Fail> {
-  const c = await managerCtx(ws)
+  const c = await readerCtx(ws)
   if ('error' in c) return { ok: false, error: c.error! }
   try {
     const r = await refreshWatchedMeta(c.db, c.workspace.id)
@@ -122,17 +135,12 @@ export type RangeMetrics = Record<string, { spend: number; revenue: number; purc
  */
 export async function loadRangeMetricsAction(ws: string, since: string, until: string): Promise<{ ok: true; byId: RangeMetrics; errors: string[] } | Fail> {
   if (!isDay(since) || !isDay(until) || since > until) return { ok: false, error: 'Período inválido.' }
-  const c = await managerCtx(ws)
+  const c = await readerCtx(ws)
   if ('error' in c) return { ok: false, error: c.error! }
   try {
-    const [{ data: watched }, { data: businesses }] = await Promise.all([
-      c.db.from('ad_accounts').select('id, client_id, name, external_account_id, meta_business_id').eq('workspace_id', c.workspace.id).eq('platform', 'meta').eq('is_watched', true),
-      c.db.from('meta_businesses').select('id, connection_id').eq('workspace_id', c.workspace.id),
-    ])
+    const { data: watched } = await c.db.from('ad_accounts').select('id, client_id, name, external_account_id, meta_business_id').eq('workspace_id', c.workspace.id).eq('platform', 'meta').eq('is_watched', true)
     const rows = watched ?? []
-    const tokens = await workspaceTokens(c.workspace.id)
-    const anyToken = tokens.values().next().value ?? null
-    const connByBiz = new Map((businesses ?? []).map((b) => [b.id as string, b.connection_id as string]))
+    const tokenFor = await accountTokens(c.workspace.id)
     const byId: RangeMetrics = {}
     const errors: string[] = []
     let next = 0
@@ -140,7 +148,7 @@ export async function loadRangeMetricsAction(ws: string, since: string, until: s
       Array.from({ length: Math.min(8, rows.length) }, async () => {
         while (next < rows.length) {
           const row = rows[next++]!
-          const token = (row.meta_business_id && tokens.get(connByBiz.get(row.meta_business_id as string) ?? '')) || anyToken
+          const token = tokenFor(row)
           const key = (row.client_id as string | null) ?? `conta:${row.id}`
           byId[key] ??= { spend: 0, revenue: 0, purchases: 0, campaigns: [] }
           if (!token) {

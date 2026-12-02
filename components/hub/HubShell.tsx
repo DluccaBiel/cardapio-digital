@@ -9,6 +9,7 @@ import type { MockClient } from '@/lib/mock'
 export function HubShell({
   workspace,
   role,
+  sections = null,
   workspaces,
   userInitial,
   basePath,
@@ -20,6 +21,8 @@ export function HubShell({
 }: {
   workspace: { name: string; slug: string }
   role: string
+  /** Menus liberados pelo ADM (null = todos do papel). */
+  sections?: string[] | null
   workspaces: { name: string; slug: string; role: string }[]
   userInitial: string
   basePath: string
@@ -59,7 +62,7 @@ export function HubShell({
       />
 
       <div className="flex min-h-0 flex-1">
-        <Sidebar basePath={basePath} envLabel={envLabel} role={role} mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
+        <Sidebar basePath={basePath} envLabel={envLabel} role={role} sections={sections} mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} />
         <main id="hub-main" className="relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
           {children}
         </main>

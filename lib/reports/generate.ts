@@ -4,9 +4,9 @@
  * Usado pela tela (prévias), pelo PNG e pelo disparo automático (/api/v1/reports/run).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { MetaError, metaConfig } from '../meta/graph'
+import { MetaError } from '../meta/graph'
 import { fetchAccountReport } from '../meta/reports'
-import { workspaceTokens } from '../meta/sync'
+import { accountTokens, type TokenFor } from '../meta/tokens'
 import { composeReport, DEFAULT_SHOW, ranges, reportMessage, staggered, type CampaignMode, type PeriodKey, type ReportPayload, type ReportSource, type Show } from './format'
 
 export const ACCOUNT_FIELDS =
@@ -47,14 +47,7 @@ export async function loadAccounts(db: SupabaseClient, workspaceId: string, ids?
 }
 
 /** Token da conexão do portfólio da conta (ou o modo legado por variável de ambiente). */
-export async function tokenResolver(db: SupabaseClient, workspaceId: string) {
-  const tokens = await workspaceTokens(workspaceId)
-  const { data: biz } = await db.from('meta_businesses').select('id, connection_id').eq('workspace_id', workspaceId)
-  const connByBiz = new Map((biz ?? []).map((b) => [b.id as string, b.connection_id as string]))
-  const legacy = metaConfig()?.token ?? null
-  const anyToken: string | null = tokens.values().next().value ?? legacy
-  return (bizId: string | null): string | null => (bizId ? tokens.get(connByBiz.get(bizId) ?? '') ?? anyToken : anyToken)
-}
+export const tokenResolver = (workspaceId: string) => accountTokens(workspaceId)
 
 /** Dados reais da Meta de UMA conta no período (sem escolher juntar/separar ainda). */
 export async function buildSource(input: {
@@ -62,10 +55,10 @@ export async function buildSource(input: {
   workspaceName: string
   period: PeriodKey
   compare: boolean
-  tokenFor: (bizId: string | null) => string | null
+  tokenFor: TokenFor
 }): Promise<ReportSource> {
   const { account: a, period, compare } = input
-  const token = input.tokenFor(a.meta_business_id)
+  const token = input.tokenFor(a)
   if (!token) throw new MetaError('Sem conexão ativa com o Facebook para esta conta.')
   const { cur, prev } = ranges(period)
   const data = await fetchAccountReport(token, a.external_account_id, cur, compare ? prev : null)
@@ -165,7 +158,7 @@ export async function generateAndQueue(input: {
   if (withGroup.length < input.targets.length) errors.push(`${input.targets.length - withGroup.length} conta(s) sem grupo do WhatsApp vinculado.`)
   const accounts = await loadAccounts(db, workspaceId, withGroup.map((t) => t.ad_account_id))
   const byId = new Map(accounts.map((a) => [a.id, a]))
-  const tokenFor = await tokenResolver(db, workspaceId)
+  const tokenFor = await tokenResolver(workspaceId)
   const built = await pool(withGroup, 3, async (t) => {
     const account = byId.get(t.ad_account_id)
     if (!account) return null

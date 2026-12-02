@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import { managedAccess } from '../../../../lib/access'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { loadOverview } from '../../../../lib/db/overview'
 import { createServerClient } from '../../../../lib/supabaseServer'
@@ -19,12 +20,15 @@ export default async function VisaoGeralPage({
   const workspace = await getWorkspaceBySlug(params.ws)
   if (!workspace) notFound()
 
+  const canManage = ['owner', 'coordenador'].includes(workspace.role)
+  const viewerAccess = workspace.role === 'visualizador' && Boolean(await managedAccess(workspace.id))
   const { clients, tags, lastSyncedAt } = await loadOverview(createServerClient(), workspace.id)
 
   return (
     <OverviewScreen
       ws={params.ws}
-      canSync={['owner', 'coordenador'].includes(workspace.role)}
+      canSync={canManage}
+      canRead={canManage || viewerAccess}
       lastSyncedAt={lastSyncedAt}
       initialClients={clients}
       initialTags={tags}

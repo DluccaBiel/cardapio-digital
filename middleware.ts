@@ -2,8 +2,11 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function middleware(request: NextRequest) {
+  // Caminho da página para o servidor conferir os menus liberados (sobrescreve o que vier do navegador).
+  const headers = new Headers(request.headers)
+  headers.set('x-uc-path', request.nextUrl.pathname)
   let response = NextResponse.next({
-    request: { headers: request.headers },
+    request: { headers },
   })
 
   const supabase = createServerClient(

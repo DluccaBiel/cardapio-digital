@@ -30,6 +30,7 @@ import { clientMetricsAction, clientStatusAction, clientStructureAction, type Me
 import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
 import { formatBRL } from '@/lib/format'
+import { PanelLinkModal } from '@/components/hub/client/PanelLinkModal'
 import { KIND_LABEL, nodeResult } from '@/lib/reports/campaign-results'
 import { cn, Toast } from '@/components/hub/ui'
 
@@ -139,13 +140,14 @@ function StatusPill({ status }: { status: string }) {
 // ---------------------------------------------------------------------------
 // tela
 // ---------------------------------------------------------------------------
-export function ClientScreen({ ws, header, canSync, initialTab }: { ws: string; header: ClientHeader; canSync: boolean; initialTab: Tab }) {
+export function ClientScreen({ ws, header, canSync, canShare = false, initialTab }: { ws: string; header: ClientHeader; canSync: boolean; canShare?: boolean; initialTab: Tab }) {
   const router = useRouter()
   const [tab, setTab] = useState<Tab>(initialTab)
   const [period, setPeriod] = useState<Period>({ preset: '7d' })
   const [customSince, setCustomSince] = useState(spToday(-14))
   const [customUntil, setCustomUntil] = useState(spToday(-1))
   const [syncing, setSyncing] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
 
@@ -281,6 +283,15 @@ export function ClientScreen({ ws, header, canSync, initialTab }: { ws: string; 
                 <ExternalLink size={14} /> Gerenciador
               </a>
             )}
+            {canShare && (
+              <button
+                type="button"
+                onClick={() => setSharing(true)}
+                className="inline-flex items-center gap-2 rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-4 py-2.5 text-[12px] font-semibold text-[#DAD6CF] hover:border-[#D7141F]/50 hover:text-white"
+              >
+                Link do cliente
+              </button>
+            )}
             {canSync && (
               <button
                 type="button"
@@ -294,6 +305,8 @@ export function ClientScreen({ ws, header, canSync, initialTab }: { ws: string; 
           </div>
         </div>
       </section>
+
+      {sharing && <PanelLinkModal ws={ws} clientId={header.id} name={header.name} onClose={() => setSharing(false)} flash={setToast} />}
 
       {/* ----- menu lateral + conteúdo ----- */}
       <div className="mt-5 grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
