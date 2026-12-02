@@ -198,7 +198,7 @@ try {
   // ---------- Painel do cliente ----------
   await page.goto(`${HUB}/a/${WS}/clientes/${cA.id}`)
   await page.getByRole('button', { name: 'Link do cliente' }).click()
-  const url = await page.getByLabel('Link do painel').inputValue()
+  const url = await page.getByRole('textbox', { name: 'Link do painel' }).inputValue()
   const path = new URL(url).pathname
   log(/^\/painel\/[0-9a-f]{32}\.[A-Za-z0-9_-]{32}$/.test(path), 'ADM pega o link do cliente')
   const anon = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
@@ -239,7 +239,7 @@ try {
     await page.getByLabel('Cliente Liberado E2E').check()
     if (OUT) await page.screenshot({ path: `${OUT}/novo-acesso.png` })
     await page.getByRole('button', { name: 'Criar e gerar link' }).click()
-    const v = await page.getByLabel('Link de acesso').inputValue({ timeout: 60000 })
+    const v = await page.getByRole('textbox', { name: 'Link de acesso' }).inputValue({ timeout: 60000 })
     return new URL(v).pathname
   }
   const accept = async (p, mail, pass) => {
@@ -322,11 +322,11 @@ try {
   if (OUT) await page.screenshot({ path: `${OUT}/acessos.png`, fullPage: true })
   await row.getByRole('button', { name: 'Gerar senha nova' }).click()
   await row.getByRole('button', { name: /Confirmar: trocar/ }).click()
-  const np = await page.getByLabel('Senha nova').inputValue({ timeout: 30000 })
+  const np = await page.getByRole('textbox', { name: 'Senha nova' }).inputValue({ timeout: 30000 })
   log(Boolean((await signIn(vMail, np)).access_token) && !(await signIn(vMail, vPass)).access_token, 'senha nova entra e a antiga não')
   await page.getByRole('button', { name: 'Fechar' }).last().click()
   await row.getByRole('button', { name: 'Link para trocar senha' }).click()
-  const rp = new URL(await page.getByLabel('Link de acesso').inputValue({ timeout: 30000 })).pathname
+  const rp = new URL(await page.getByRole('textbox', { name: 'Link de acesso' }).inputValue({ timeout: 30000 })).pathname
   const rs = await (await browser.newContext()).newPage()
   await rs.goto(HUB + rp)
   const p3 = randomBytes(12).toString('base64url')

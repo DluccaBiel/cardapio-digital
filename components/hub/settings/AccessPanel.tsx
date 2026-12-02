@@ -51,6 +51,7 @@ export function AccessPanel({ ws, accesses, clients, flash }: { ws: string; acce
   const showLink = (value: string) => setSecret({ title: 'Link de acesso', note: 'Envie só para a pessoa. Vale 7 dias e funciona uma vez.', value })
 
   return (
+    <>
     <section className="uc-fade-up mt-4 rounded-3xl border border-white/[0.08] bg-[#0C0C0E] p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -108,7 +109,9 @@ export function AccessPanel({ ws, accesses, clients, flash }: { ws: string; acce
           </li>
         ))}
       </ul>
+    </section>
 
+      {/* Janelas fora da seção animada: o efeito de entrada prenderia o "fixed" nela. */}
       {editing && (
         <AccessForm
           initial={editing === 'new' ? { label: '', canEdit: true, menus: ['visao-geral', 'contas', 'relatorios'], clients: [] } : editing}
@@ -137,7 +140,7 @@ export function AccessPanel({ ws, accesses, clients, flash }: { ws: string; acce
           <button type="button" className={`${primary} mt-3`} onClick={() => navigator.clipboard.writeText(secret.value).then(() => flash('Copiado.'), () => flash('Não consegui copiar. Selecione e copie.'))}>Copiar</button>
         </Modal>
       )}
-    </section>
+    </>
   )
 }
 

@@ -115,6 +115,14 @@ export default async function ConfiguracoesPage({ params, searchParams }: { para
     const { data: shares } = ids.length
       ? await admin.from('client_shares').select('workspace_id, source_client_id').eq('source_workspace_id', workspace.id).in('workspace_id', ids)
       : { data: [] as { workspace_id: string; source_client_id: string }[] }
+    // Uma consulta por pessoa: não depende da lista geral de usuários (que pode falhar ou vir cortada).
+    const people = new Map<string, { email: string | null; last: string | null }>()
+    await Promise.all(
+      (rows ?? []).filter((r) => r.user_id).map(async (r) => {
+        const { data } = await admin.auth.admin.getUserById(r.user_id as string)
+        if (data.user) people.set(r.user_id as string, { email: data.user.email ?? null, last: data.user.last_sign_in_at ?? null })
+      }),
+    )
     accesses = (rows ?? []).map((r) => {
       const w = Array.isArray(r.workspaces) ? r.workspaces[0] : r.workspaces
       const pending = Boolean(r.token_hash && r.token_expires_at && new Date(r.token_expires_at).getTime() > Date.now())
@@ -125,8 +133,8 @@ export default async function ConfiguracoesPage({ params, searchParams }: { para
         canEdit: r.can_edit,
         menus: r.menus,
         clients: (shares ?? []).filter((s) => s.workspace_id === r.workspace_id).map((s) => s.source_client_id),
-        email: r.user_id ? (emails.get(r.user_id) ?? null) : null,
-        lastSignIn: r.user_id ? (lastSignIn.get(r.user_id) ?? null) : null,
+        email: r.user_id ? (people.get(r.user_id)?.email ?? null) : null,
+        lastSignIn: r.user_id ? (people.get(r.user_id)?.last ?? null) : null,
         state: r.blocked_at ? 'blocked' : r.user_id ? 'active' : pending ? 'pending' : 'expired',
       }
     })

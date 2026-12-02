@@ -24,14 +24,14 @@ export function PeriodPicker({ since, until, today }: { since: string; until: st
     ['Este mês', `${today.slice(0, 8)}01`, today],
   ]
   const ok = Boolean(de && ate && de <= ate && ate <= today)
-  const field = 'h-10 min-w-0 flex-1 rounded-[6px] border border-[#2A2A2E] bg-[#0B0B0C] px-3 text-[13px] text-[#ECE9E3] outline-none focus:border-[#D7141F] [color-scheme:dark] sm:flex-none'
+  const field = '!m-0 h-10 !w-auto min-w-0 flex-1 rounded-[6px] border border-[#2A2A2E] bg-[#0B0B0C] px-3 text-[13px] text-[#ECE9E3] outline-none focus:border-[#D7141F] [color-scheme:dark] sm:flex-none'
   return (
     <div className="flex flex-col gap-3" aria-busy={busy}>
       <div className="flex flex-wrap gap-2">
         {presets.map(([label, a, b]) => {
           const on = since === a && until === b
           return (
-            <button key={label} type="button" aria-pressed={on} onClick={() => go(a, b)} className={`h-9 rounded-full border px-3.5 text-[12px] font-semibold ${on ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] text-[#AFAAA3] hover:text-white'}`}>
+            <button key={label} type="button" aria-pressed={on} onClick={() => go(a, b)} className={`h-9 rounded-full border px-3.5 text-[12px] font-semibold ${on ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] bg-[#111113] text-[#AFAAA3] hover:text-white'}`}>
               {label}
             </button>
           )
@@ -47,7 +47,7 @@ export function PeriodPicker({ since, until, today }: { since: string; until: st
         <input type="date" aria-label="Data inicial" value={de} max={today} onChange={(e) => setDe(e.target.value)} className={field} />
         <span className="text-[12px] text-[#8E8A86]">até</span>
         <input type="date" aria-label="Data final" value={ate} max={today} onChange={(e) => setAte(e.target.value)} className={field} />
-        <button type="submit" disabled={!ok || busy} className="h-10 w-full rounded-[6px] bg-[#D7141F] px-5 text-[13px] font-bold text-white hover:bg-[#B5121B] disabled:opacity-50 sm:w-auto">
+        <button type="submit" disabled={!ok || busy} className="h-10 w-full rounded-[6px] border-0 bg-[#D7141F] px-5 text-[13px] font-bold text-white hover:bg-[#B5121B] disabled:opacity-50 sm:w-auto">
           {busy ? 'Buscando…' : 'Ver período'}
         </button>
       </form>
