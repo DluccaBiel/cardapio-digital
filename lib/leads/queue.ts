@@ -18,6 +18,7 @@ import { brand } from '@undercut/brand'
 import { normalizeBrPhone } from '../sdr/providers/osm'
 import { searchPlaces } from '../sdr/providers/places'
 import { spDayStartIso, spParts } from '../whatsapp/schedule'
+import { contactUrl } from './contact'
 import { leadBriefingEmail, type LeadBrief } from './briefing'
 
 export const DENTAL_CATEGORY = 'Clínica odontológica'
@@ -96,28 +97,42 @@ export function attendedUrl(leadId: string): string | null {
   return sig ? `${base}/api/leads/${leadId}/atendido?s=${sig}` : null
 }
 
-/** Envia a ficha ao dono pela ponte do Apps Script (LEADS_MAIL_URL + LEADS_MAIL_TOKEN). */
-export async function sendLeadMail(mail: { subject: string; html: string; text: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+type MailResult = { ok: true; emails?: string[] } | { ok: false; error: string }
+export type PersonalMail = { to: string; html: string; text: string }
+
+/** Quem recebe as fichas: dono da conta + equipe fixa (a lista mora só no Apps Script). */
+export async function leadRecipients(): Promise<{ ok: true; emails: string[] } | { ok: false; error: string }> {
+  const r = await callMailBridge({ action: 'equipe' })
+  if (!r.ok) return r
+  const emails = Array.from(new Set((r.emails ?? []).map((e) => String(e).trim().toLowerCase()).filter(Boolean)))
+  return emails.length ? { ok: true, emails } : { ok: false, error: 'Nenhum e-mail para receber as fichas.' }
+}
+
+/** Uma ficha, um e-mail por pessoa (cada um com os próprios botões). */
+export const sendLeadMails = (subject: string, messages: PersonalMail[]) => callMailBridge({ subject, messages })
+
+/** Ponte do Apps Script (LEADS_MAIL_URL + LEADS_MAIL_TOKEN). */
+async function callMailBridge(payload: Record<string, unknown>): Promise<MailResult> {
   const url = process.env.LEADS_MAIL_URL?.trim()
   const token = process.env.LEADS_MAIL_TOKEN?.trim()
   if (!url || !token) return { ok: false, error: 'Envio de fichas não configurado (LEADS_MAIL_URL/LEADS_MAIL_TOKEN).' }
   try {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, ...mail }), redirect: 'follow', signal: AbortSignal.timeout(30_000) })
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, token }), redirect: 'follow', signal: AbortSignal.timeout(30_000) })
     const body = await res.text()
-    let json: { ok?: boolean; error?: string } | null = null
+    let json: { ok?: boolean; error?: string; emails?: string[] } | null = null
     try {
       json = JSON.parse(body)
     } catch {
       json = null
     }
-    if (json?.ok) return { ok: true }
+    if (json?.ok) return { ok: true, emails: json.emails }
     return { ok: false, error: json?.error ?? (/autoriz|authoriz/i.test(body) ? 'Apps Script sem autorização de envio.' : `Apps Script respondeu ${res.status}.`) }
   } catch {
     return { ok: false, error: 'Apps Script fora do ar ou inacessível.' }
   }
 }
 
-type LeadRow = {
+export type LeadRow = {
   id: string
   name: string
   phone: string
@@ -203,7 +218,7 @@ export async function sourceFromGoogle(db: SupabaseClient, ws: string, cfg: Lead
 }
 
 /** Um ciclo: completa a base se estiver acabando e envia a próxima ficha se estiver na hora. */
-export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: boolean } = {}): Promise<LeadsTickResult> {
+export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: boolean; to?: string[] } = {}): Promise<LeadsTickResult> {
   const cfg = await readLeadsConfig(db, ws)
   const out: LeadsTickResult = { sent: 0, sourced: 0, note: null }
   if (!cfg.enabled && !opts.force) return { ...out, note: 'Prospecção automática desligada.' }
@@ -223,7 +238,11 @@ export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: 
     .limit(500)
   const times = (today ?? []).map((r) => Date.parse(((r.qualification ?? {}) as Record<string, string>).ficha_at ?? '')).filter(Number.isFinite)
   if (times.length >= cfg.dailyLimit) return { ...out, note: `Limite de ${cfg.dailyLimit} fichas hoje atingido.` }
-  if (!opts.force && times.length && Date.now() - Math.max(...times) < spacingMs(cfg)) return { ...out, note: 'Aguardando o intervalo entre fichas.' }
+  if (!opts.force && !opts.to && times.length && Date.now() - Math.max(...times) < spacingMs(cfg)) return { ...out, note: 'Aguardando o intervalo entre fichas.' }
+
+  // `to` = reposição imediata, só para quem perdeu a clínica anterior; sem `to`, vai para todos.
+  const team = opts.to ? { ok: true as const, emails: opts.to } : await leadRecipients()
+  if (!team.ok) return { ...out, note: team.error }
 
   // Telefones de quem já é cliente (nunca abordar).
   const { data: clients } = await db.from('clients').select('phone, whatsapp').eq('workspace_id', ws)
@@ -247,11 +266,15 @@ export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: 
     }
     // Reserva atômica (duas chamadas simultâneas não enviam a mesma ficha).
     const fichaAt = new Date().toISOString()
-    const { data: claimed } = await db.from('prospect_leads').update({ status: 'na_fila', qualification: { ...q, ficha_at: fichaAt } }).eq('workspace_id', ws).eq('id', l.id).eq('status', 'novo').select('id')
+    const { data: claimed } = await db.from('prospect_leads').update({ status: 'na_fila', qualification: { ...q, ficha_at: fichaAt, enviada_para: team.emails } }).eq('workspace_id', ws).eq('id', l.id).eq('status', 'novo').select('id')
     if (!claimed?.length) continue
 
-    const mail = leadBriefingEmail(briefFromLead(l), { attendedUrl: attendedUrl(l.id) })
-    const r = await sendLeadMail(mail)
+    const brief = briefFromLead(l)
+    const mails = team.emails.map((to) => ({
+      to,
+      ...leadBriefingEmail(brief, { callLink: contactUrl(l.id, to, 'ligar'), whatsappLink: contactUrl(l.id, to, 'whatsapp'), attendedUrl: contactUrl(l.id, to, 'atendido') }),
+    }))
+    const r = await sendLeadMails(mails[0]!.subject, mails.map(({ to, html, text }) => ({ to, html, text })))
     if (r.ok) {
       out.sent = 1
       return out

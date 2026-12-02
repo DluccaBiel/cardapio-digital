@@ -114,11 +114,15 @@ export function whatsappUrl(l: LeadBrief): string {
 }
 
 /** E-mail HTML (tabelas e estilos inline: Gmail/Outlook ignoram CSS de <style> e flex). */
-export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Date; attendedUrl?: string | null } = {}): { subject: string; html: string; text: string } {
+export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Date; attendedUrl?: string | null; callLink?: string | null; whatsappLink?: string | null } = {}): { subject: string; html: string; text: string } {
   const now = opts.now ?? new Date()
   const items = bant(l, now)
   const place = [l.city, l.uf].filter(Boolean).join('/')
   const mobile = isMobile(l.phone)
+  // Com botões por pessoa, o número só aparece depois do clique (o primeiro fica com a clínica).
+  const locked = Boolean(opts.callLink && opts.whatsappLink)
+  const callHref = opts.callLink ?? callUrl(l)
+  const waHref = opts.whatsappLink ?? whatsappUrl(l)
   const subject = `${opts.test ? '[TESTE] ' : ''}Lead: ${l.name}${place ? ` · ${place}` : ''} — BANT e abordagem`
 
   const btn = (href: string, label: string, bg: string) =>
@@ -159,7 +163,7 @@ export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Da
     <div style="font:800 24px Arial,Helvetica,sans-serif;color:${BRAND.text}">${esc(l.name)}</div>
     <div style="margin-top:2px;font:13px Arial,Helvetica,sans-serif;color:${BRAND.muted}">${esc([l.category, place].filter(Boolean).join(' · '))}</div>
     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:12px">
-      ${row('Telefone', `${esc(fmtPhoneBr(l.phone))} ${mobile ? '<span style="color:#4ADE80">· celular (provável WhatsApp)</span>' : '<span style="color:#FBBF24">· fixo — prefira ligar</span>'}`)}
+      ${row('Telefone', `${locked ? 'aparece ao clicar em um botão' : esc(fmtPhoneBr(l.phone))} ${mobile ? '<span style="color:#4ADE80">· celular (provável WhatsApp)</span>' : '<span style="color:#FBBF24">· fixo — prefira ligar</span>'}`)}
       ${row('Endereço', l.address ? esc(l.address) : null)}
       ${row('Site', l.website ? `<a href="${esc(l.website)}" style="color:${BRAND.text}">${esc(l.website)}</a>` : null)}
       ${row('Instagram', l.instagram ? esc(l.instagram) : null)}
@@ -167,8 +171,8 @@ export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Da
       ${row('Fontes', l.sources?.length ? esc(l.sources.join(', ')) : null)}
     </table>
     <div style="margin-top:14px">
-      ${btn(callUrl(l), '📞 Ligar agora', BRAND.red)}
-      ${btn(whatsappUrl(l), '💬 Abrir no WhatsApp', '#16A34A')}
+      ${btn(callHref, '📞 Ligar agora', BRAND.red)}
+      ${btn(waHref, '💬 Abrir no WhatsApp', '#16A34A')}
     </div>
   </td></tr>
 
@@ -192,15 +196,15 @@ export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Da
   ${opts.attendedUrl ? `<tr><td style="padding:2px 0 8px" align="center"><a href="${esc(opts.attendedUrl)}" style="display:inline-block;border:1px solid ${BRAND.line};color:${BRAND.text};text-decoration:none;font:700 13px Arial,Helvetica,sans-serif;padding:10px 18px;border-radius:6px">✅ Marcar como atendido</a></td></tr>` : ''}
   <tr><td style="padding:10px 0 0;font:11px Arial,Helvetica,sans-serif;line-height:1.5;color:${BRAND.muted}">
     Itens marcados como “indício” vêm de dados públicos e precisam ser confirmados na conversa. Depois do contato, marque no Undercut → Prospecção para este lead não voltar.
-    <br>Enviado só para você pelo Undercut.
+    <br>${locked ? 'O primeiro da equipe que clicar fica com a clínica; os outros recebem outra na hora. Não encaminhe este e-mail: os botões são só seus.' : 'Enviado só para você pelo Undercut.'}
   </td></tr>
 </table></td></tr></table></body></html>`
 
   const text = [
     `${l.name}${place ? ` — ${place}` : ''}`,
-    `Telefone: ${fmtPhoneBr(l.phone)}${mobile ? ' (celular)' : ' (fixo)'}`,
-    `Ligar: ${callUrl(l)}`,
-    `WhatsApp: ${whatsappUrl(l)}`,
+    `Telefone: ${locked ? 'aparece ao clicar' : fmtPhoneBr(l.phone)}${mobile ? ' (celular)' : ' (fixo)'}`,
+    `Ligar: ${callHref}`,
+    `WhatsApp: ${waHref}`,
     '',
     ...items.flatMap((it) => [`${it.letter} · ${it.title}`, ...it.known.map((k) => `  • ${k} (indício)`), `  Pergunte: ${it.ask}`]),
     '',

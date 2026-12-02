@@ -20,7 +20,7 @@ async function ctx(ws: string, roles: string[]) {
   const db = createServerClient()
   const { data: u } = await db.auth.getUser()
   if (!u.user) return { error: 'Sessão expirada. Entre de novo.' } as const
-  return { workspace, db, userId: u.user.id } as const
+  return { workspace, db, userId: u.user.id, email: u.user.email ?? null } as const
 }
 const refresh = (ws: string) => revalidatePath(`/a/${ws}/clientes-prospecao`)
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
@@ -63,8 +63,12 @@ export async function setRadarLeadStatusAction(ws: string, leadId: string, statu
   if (!lead) return { ok: false, error: 'Lead não encontrado.' }
   const now = new Date().toISOString()
   const q = { ...((lead.qualification ?? {}) as Record<string, unknown>) }
-  if (st.data === 'contatado') q.atendido_at = now
-  if (st.data === 'novo') delete q.ficha_at // volta para a fila (nova ficha depois)
+  if (st.data === 'contatado') {
+    q.atendido_at = now
+    if (!q.contato_por) Object.assign(q, { contato_por: c.email, contato_canal: 'painel', contato_at: now })
+  }
+  // Volta para a fila (nova ficha depois): solta a clínica e invalida os links antigos.
+  if (st.data === 'novo') for (const k of ['ficha_at', 'enviada_para', 'contato_por', 'contato_canal', 'contato_at', 'atendido_at']) delete q[k]
   const { error } = await c.db
     .from('prospect_leads')
     .update({ status: st.data, qualification: q, ...(st.data === 'contatado' ? { last_contacted_at: now } : {}) })
@@ -82,6 +86,6 @@ export async function sendNextFichaAction(ws: string): Promise<{ ok: true; messa
   if ('error' in c) return { ok: false, error: c.error! }
   const r = await leadsTick(createAdminClient(), c.workspace.id, { force: true })
   refresh(ws)
-  if (r.sent) return { ok: true, message: 'Ficha enviada para o seu e-mail.' }
+  if (r.sent) return { ok: true, message: 'Ficha enviada para a equipe.' }
   return { ok: false, error: r.note ?? 'Nada para enviar agora.' }
 }

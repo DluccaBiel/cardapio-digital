@@ -13,6 +13,9 @@ export type RadarLead = {
   sources: string[]
   fichaAt: string | null
   atendidoAt: string | null
+  /** E-mail de quem entrou em contato e por onde (ligar, whatsapp, atendido, painel). */
+  contatoPor: string | null
+  contatoCanal: string | null
   foundAt: string
 }
 
@@ -78,6 +81,8 @@ export async function loadRadarView(db: SupabaseClient, ws: string): Promise<Rad
       sources: Array.isArray(q.sources) ? (q.sources as string[]) : [],
       fichaAt: typeof q.ficha_at === 'string' ? q.ficha_at : null,
       atendidoAt: typeof q.atendido_at === 'string' ? q.atendido_at : null,
+      contatoPor: typeof q.contato_por === 'string' ? q.contato_por : null,
+      contatoCanal: typeof q.contato_canal === 'string' ? q.contato_canal : null,
       foundAt: r.found_at as string,
     }
   })

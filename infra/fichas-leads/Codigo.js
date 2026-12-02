@@ -3,7 +3,8 @@
  *
  * Recebe do Undercut (POST com token) a ficha HTML de um lead e envia por e-mail para o dono deste
  * script (Session.getEffectiveUser) e para a equipe fixa em UNDERCUT_DESTINATARIOS_ (zz_token.js, fora do
- * git). O Undercut nunca escolhe o destinatário: não existe campo "para" no pedido.
+ * git). O Undercut só pode mandar para quem está nessa lista fixa: cada pessoa recebe o próprio e-mail
+ * (botões diferentes), e qualquer outro endereço é recusado.
  * Cota do Gmail conta POR DESTINATÁRIO: com 2 pessoas, cada ficha gasta 2 envios.
  *
  * O token fica em zz_token.js (gerado por configurar.ps1, fora do git) e na Vercel (LEADS_MAIL_TOKEN).
@@ -19,15 +20,49 @@ function doPost(e) {
   if (typeof UNDERCUT_TOKEN_ === 'undefined' || !UNDERCUT_TOKEN_ || body.token !== UNDERCUT_TOKEN_) {
     return saida_({ ok: false, error: 'não autorizado' })
   }
+  var para = destinatarios_()
+  if (body.action === 'equipe') return saida_({ ok: true, emails: para })
+
   var subject = String(body.subject || '').slice(0, 200)
   var html = String(body.html || '')
   var text = String(body.text || '').slice(0, 20000)
+  if (body.messages) return enviarPorPessoa_(subject, body.messages, para)
   if (!subject || !html || html.length > 400000) return saida_({ ok: false, error: 'assunto ou conteúdo inválido' })
 
-  var para = [Session.getEffectiveUser().getEmail()].concat(equipe_())
   if (MailApp.getRemainingDailyQuota() < para.length) return saida_({ ok: false, error: 'cota diária do Gmail esgotada' })
   MailApp.sendEmail({ to: para.join(','), subject: subject, htmlBody: html, body: text || subject, name: 'Undercut — Prospecção' })
   return saida_({ ok: true, restanteHoje: MailApp.getRemainingDailyQuota() })
+}
+
+/** Um e-mail por pessoa. Confere tudo antes de enviar o primeiro. */
+function enviarPorPessoa_(subject, messages, para) {
+  if (!subject || !Array.isArray(messages) || !messages.length || messages.length > para.length) return saida_({ ok: false, error: 'mensagens inválidas' })
+  for (var i = 0; i < messages.length; i++) {
+    var m = messages[i] || {}
+    if (para.indexOf(String(m.to || '').toLowerCase()) < 0) return saida_({ ok: false, error: 'destinatário fora da lista' })
+    if (!m.html || String(m.html).length > 400000) return saida_({ ok: false, error: 'conteúdo inválido' })
+  }
+  if (MailApp.getRemainingDailyQuota() < messages.length) return saida_({ ok: false, error: 'cota diária do Gmail esgotada' })
+  var enviados = 0
+  messages.forEach(function (m) {
+    try {
+      MailApp.sendEmail({ to: m.to, subject: subject, htmlBody: String(m.html), body: String(m.text || subject).slice(0, 20000), name: 'Undercut — Prospecção' })
+      enviados++
+    } catch (x) {
+      Logger.log('Falha em um envio: ' + x)
+    }
+  })
+  if (!enviados) return saida_({ ok: false, error: 'nenhum e-mail enviado' })
+  return saida_({ ok: true, restanteHoje: MailApp.getRemainingDailyQuota() })
+}
+
+/** Dono do script + equipe fixa, sem repetir. */
+function destinatarios_() {
+  return [Session.getEffectiveUser().getEmail()].concat(equipe_()).map(function (e) {
+    return String(e).trim().toLowerCase()
+  }).filter(function (e, i, l) {
+    return e && l.indexOf(e) === i
+  })
 }
 
 /** Teste de vida (GET no endereço /exec). */

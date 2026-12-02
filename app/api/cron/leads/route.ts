@@ -3,7 +3,7 @@ import { leadsTick } from '@/lib/leads/queue'
 import { createAdminClient } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 30
+export const maxDuration = 60
 
 /**
  * GET/POST /api/cron/leads — só o Radar de leads (rápido). Chamado a cada 5 min pelo gatilho do Apps Script
