@@ -15,6 +15,7 @@ const STATUS: Record<string, { label: string; tone: 'neutral' | 'red' | 'green' 
   invalido: { label: 'Descartado', tone: 'neutral' },
   opt_out: { label: 'Não quer contato', tone: 'red' },
 }
+const CANAL: Record<string, string> = { ligar: 'Ligação', whatsapp: 'WhatsApp', atendido: 'Marcou no e-mail', painel: 'Marcado no painel' }
 const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 type Filter = 'all' | 'na_fila' | 'novo' | 'atendido' | 'invalido'
 
@@ -55,7 +56,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
       (l) =>
         (filter === 'all' ||
           (filter === 'atendido' ? l.status === 'contatado' || l.status === 'respondeu' : filter === 'invalido' ? l.status === 'invalido' || l.status === 'opt_out' : l.status === filter)) &&
-        (!q || `${l.name} ${l.city ?? ''} ${l.phone}`.toLowerCase().includes(q)),
+        (!q || `${l.name} ${l.city ?? ''} ${l.phone} ${l.contatoPor ?? ''}`.toLowerCase().includes(q)),
     )
   }, [view.leads, filter, query])
 
@@ -70,7 +71,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
         <div>
           <h2 className="uc-title text-[20px] text-[#F7F5F1]">Radar · clínicas odontológicas (DF e entorno)</h2>
           <p className="mt-0.5 max-w-[720px] text-[12px] text-[#8E8A86]">
-            Uma ficha por vez no seu e-mail (BANT, abertura para ligação e WhatsApp, botões de contato), dentro da janela, sem repetir clínica. O radar nunca fala com a clínica — quem liga é você.
+            Uma ficha por vez no e-mail da equipe, dentro da janela, sem repetir clínica. Quem clicar primeiro em Ligar ou WhatsApp fica com ela; os outros recebem outra na hora. O radar nunca fala com a clínica.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -185,7 +186,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar clínica, região ou telefone..."
+            placeholder="Buscar clínica, região, telefone ou e-mail..."
             aria-label="Buscar leads"
             className="h-[36px] w-full rounded-[5px] border border-[#2A2A2E] bg-[#0B0B0C] pl-9 pr-3 text-[13px] text-[#ECE9E3] outline-none placeholder:text-[#85817C] focus:border-[#D7141F]"
           />
@@ -196,7 +197,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
       </div>
 
       <div className="mt-3 overflow-x-auto rounded-[6px] border border-[#222225]">
-        <table className="w-full min-w-[900px] border-collapse text-left">
+        <table className="w-full min-w-[1080px] border-collapse text-left">
           <thead>
             <tr className="border-b border-[#1C1C1F] bg-[#0E0E10] font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#8E8A86]">
               <th className="px-3 py-2.5">Clínica</th>
@@ -205,6 +206,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
               <th className="px-3 py-2.5">Fonte</th>
               <th className="px-3 py-2.5">Ficha enviada</th>
               <th className="px-3 py-2.5">Situação</th>
+              <th className="px-3 py-2.5">Quem entrou em contato</th>
               <th className="px-3 py-2.5 text-right">Ações</th>
             </tr>
           </thead>
@@ -237,6 +239,16 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
                   <td className="px-3 py-2.5">
                     <Pill tone={st.tone}>{st.label}</Pill>
                     {l.atendidoAt && <span className="ml-2 font-mono text-[10px] text-[#85817C]">{fmtWhen(l.atendidoAt)}</span>}
+                  </td>
+                  <td className="max-w-[220px] px-3 py-2.5">
+                    {l.contatoPor ? (
+                      <>
+                        <span className="block truncate text-[#ECE9E3]" title={l.contatoPor}>{l.contatoPor}</span>
+                        {l.contatoCanal && <span className="block text-[11px] text-[#85817C]">{CANAL[l.contatoCanal] ?? l.contatoCanal}</span>}
+                      </>
+                    ) : (
+                      <span className="text-[#85817C]">—</span>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-right">
                     {!attended && (
@@ -280,7 +292,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
             })}
             {leads.length === 0 && (
               <tr>
-                <td colSpan={7} className="bg-[#111113] px-3 py-10 text-center text-[13px] text-[#85817C]">
+                <td colSpan={8} className="bg-[#111113] px-3 py-10 text-center text-[13px] text-[#85817C]">
                   {view.counts.total === 0 ? 'Nenhuma clínica na base ainda — o radar busca no Google (com a chave) ou importe a base da Receita.' : 'Nenhum lead com esses filtros.'}
                 </td>
               </tr>
