@@ -23,6 +23,7 @@ vi.mock('../lib/supabaseAdmin', () => ({
 }))
 
 import { contactOwner, contactSig, contactUrl } from '../lib/leads/contact'
+import { nextRecipient } from '../lib/leads/queue'
 import { leadBriefingEmail } from '../lib/leads/briefing'
 import { GET, POST } from '../app/api/leads/[id]/contato/route'
 
@@ -53,25 +54,41 @@ describe('contato exclusivo', () => {
     expect(html).not.toContain('<X>')
   })
 
-  it('primeiro fica; os outros são bloqueados e só eles recebem outra ficha', async () => {
+  it('ficha antiga (vários): o primeiro fica, os outros são bloqueados e cada um recebe uma diferente', async () => {
     const r = await POST(req('b@x.com', 'whatsapp'), p)
     expect(r.status).toBe(303)
     expect(r.headers.get('location')).toMatch(/^https:\/\/wa\.me\/5561999990000/)
     expect(st.lead).toMatchObject({ status: 'contatado', qualification: { contato_por: 'b@x.com', contato_canal: 'whatsapp' } })
-    expect(st.ticks).toEqual([{ to: ['a@x.com', 'c@x.com'] }])
+    await new Promise((r) => setTimeout(r))
+    expect(st.ticks).toEqual([{ to: ['a@x.com'] }, { to: ['c@x.com'] }])
     const lost = await POST(req('a@x.com', 'ligar'), p)
     const html = await lost.text()
     expect(lost.status).toBe(409)
     expect(html).toContain('b@x.com')
     expect(html).not.toContain('99999')
     expect((await POST(req('b@x.com', 'ligar'), p)).status).toBe(200) // o dono pode ligar depois
-    expect(st.ticks).toHaveLength(1)
+    expect(st.ticks).toHaveLength(2)
   })
 
   it('dois cliques ao mesmo tempo: só um ganha', async () => {
     const rs = await Promise.all([POST(req('a@x.com', 'ligar'), p), POST(req('c@x.com', 'ligar'), p)])
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409])
-    expect(st.ticks).toHaveLength(1)
+  })
+
+  it('rodízio: ficha de uma pessoa repõe para ela, uma vez', async () => {
+    st.lead.qualification.enviada_para = ['c@x.com']
+    expect((await POST(req('a@x.com', 'ligar'), p)).status).toBe(403)
+    await POST(req('c@x.com', 'ligar'), p)
+    await POST(req('c@x.com', 'whatsapp'), p)
+    await new Promise((r) => setTimeout(r))
+    expect(st.ticks).toEqual([{ to: ['c@x.com'] }])
+  })
+
+  it('a vez é de quem recebeu menos hoje', () => {
+    expect(nextRecipient(team, [])).toBe('a@x.com')
+    expect(nextRecipient(team, [['a@x.com'], ['b@x.com']])).toBe('c@x.com')
+    expect(nextRecipient(team, [['a@x.com'], ['b@x.com'], ['c@x.com'], ['a@x.com']])).toBe('b@x.com')
+    expect(nextRecipient([], [])).toBeNull()
   })
 
   it('assinatura falsa e clínica descartada são recusadas', async () => {

@@ -18,7 +18,7 @@ import { brand } from '@undercut/brand'
 import { normalizeBrPhone } from '../sdr/providers/osm'
 import { searchPlaces } from '../sdr/providers/places'
 import { spDayStartIso, spParts } from '../whatsapp/schedule'
-import { contactUrl } from './contact'
+import { contactUrl, recipientsOf } from './contact'
 import { leadBriefingEmail, type LeadBrief } from './briefing'
 
 export const DENTAL_CATEGORY = 'Clínica odontológica'
@@ -218,6 +218,12 @@ export async function sourceFromGoogle(db: SupabaseClient, ws: string, cfg: Lead
 }
 
 /** Um ciclo: completa a base se estiver acabando e envia a próxima ficha se estiver na hora. */
+/** Rodízio: a próxima clínica vai para quem recebeu menos hoje (empate: ordem da equipe). */
+export function nextRecipient(team: string[], sentToday: string[][]): string | null {
+  const count = (e: string) => sentToday.filter((list) => list.includes(e)).length
+  return team.reduce<string | null>((best, e) => (best === null || count(e) < count(best) ? e : best), null)
+}
+
 async function isManaged(db: SupabaseClient, ws: string): Promise<boolean> {
   const { data, error } = await db.from('workspace_accesses').select('id').eq('workspace_id', ws).maybeSingle()
   return !error && Boolean(data)
@@ -247,9 +253,12 @@ export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: 
   if (times.length >= cfg.dailyLimit) return { ...out, note: `Limite de ${cfg.dailyLimit} fichas hoje atingido.` }
   if (!opts.force && !opts.to && times.length && Date.now() - Math.max(...times) < spacingMs(cfg)) return { ...out, note: 'Aguardando o intervalo entre fichas.' }
 
-  // `to` = reposição imediata, só para quem perdeu a clínica anterior; sem `to`, vai para todos.
-  const team = opts.to ? { ok: true as const, emails: opts.to } : await leadRecipients()
+  // Cada clínica vai para UMA pessoa. `to` = reposição na hora para quem acabou de entrar em contato.
+  const team = opts.to ? { ok: true as const, emails: opts.to.slice(0, 1) } : await leadRecipients()
   if (!team.ok) return { ...out, note: team.error }
+  const turn = opts.to ? team.emails[0] : nextRecipient(team.emails, (today ?? []).map((r) => recipientsOf(r.qualification as Record<string, unknown>)))
+  if (!turn) return { ...out, note: 'Nenhum e-mail para receber as fichas.' }
+  const to = [turn]
 
   // Telefones de quem já é cliente (nunca abordar).
   const { data: clients } = await db.from('clients').select('phone, whatsapp').eq('workspace_id', ws)
@@ -273,13 +282,13 @@ export async function leadsTick(db: SupabaseClient, ws: string, opts: { force?: 
     }
     // Reserva atômica (duas chamadas simultâneas não enviam a mesma ficha).
     const fichaAt = new Date().toISOString()
-    const { data: claimed } = await db.from('prospect_leads').update({ status: 'na_fila', qualification: { ...q, ficha_at: fichaAt, enviada_para: team.emails } }).eq('workspace_id', ws).eq('id', l.id).eq('status', 'novo').select('id')
+    const { data: claimed } = await db.from('prospect_leads').update({ status: 'na_fila', qualification: { ...q, ficha_at: fichaAt, enviada_para: to } }).eq('workspace_id', ws).eq('id', l.id).eq('status', 'novo').select('id')
     if (!claimed?.length) continue
 
     const brief = briefFromLead(l)
-    const mails = team.emails.map((to) => ({
+    const mails = to.map((to) => ({
       to,
-      ...leadBriefingEmail(brief, { callLink: contactUrl(l.id, to, 'ligar'), whatsappLink: contactUrl(l.id, to, 'whatsapp'), attendedUrl: contactUrl(l.id, to, 'atendido') }),
+      ...leadBriefingEmail(brief, { solo: true, callLink: contactUrl(l.id, to, 'ligar'), whatsappLink: contactUrl(l.id, to, 'whatsapp'), attendedUrl: contactUrl(l.id, to, 'atendido') }),
     }))
     const r = await sendLeadMails(mails[0]!.subject, mails.map(({ to, html, text }) => ({ to, html, text })))
     if (r.ok) {

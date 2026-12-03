@@ -11,7 +11,8 @@ export const maxDuration = 60
 
 /**
  * Botões "Ligar" / "WhatsApp" / "Marcar como atendido" da ficha (sem login; link assinado por pessoa).
- * O primeiro que confirmar fica com a clínica; os outros veem quem já está em contato e recebem outra ficha na hora.
+ * Rodízio: a ficha vai para uma pessoa, que recebe a próxima ao confirmar. Fichas antigas (vários e-mails): o primeiro fica com
+ * a clínica e cada um dos outros recebe uma diferente.
  * GET só mostra a tela — leitores de e-mail abrem links sozinhos. A reserva só acontece no POST.
  */
 const Params = z.object({ id: z.string().uuid(), c: z.enum(CHANNELS), s: z.string().regex(/^[0-9a-f]{40}$/) })
@@ -62,7 +63,7 @@ function mine(lead: LeadRow, channel: Channel) {
   const auto = channel === 'ligar' ? `<script>location.href=${JSON.stringify(callUrl(b))}</script>` : ''
   return page(
     'Esta clínica é sua',
-    `<h1>${esc(lead.name)}</h1><p>Esta clínica é sua. Os outros não podem mais entrar em contato por aqui.</p><p><b>${esc(fmtPhoneBr(lead.phone))}</b></p>
+    `<h1>${esc(lead.name)}</h1><p>Esta clínica é sua. A próxima chega no seu e-mail em instantes, se ainda houver envio hoje.</p><p><b>${esc(fmtPhoneBr(lead.phone))}</b></p>
 <a class="b" href="${esc(callUrl(b))}">📞 Ligar</a><a class="b g" href="${esc(whatsappUrl(b))}">💬 WhatsApp</a>${auto}`,
   )
 }
@@ -74,7 +75,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   if (c.lead.status !== 'na_fila') return taken(c.lead.name, c.q.contato_por)
   return page(
     'Entrar em contato',
-    `<h1>${esc(c.lead.name)}</h1><p>Ao confirmar, a clínica fica com você e é bloqueada para os outros.</p><form method="post"><button class="${c.channel === 'whatsapp' ? 'g' : ''}" type="submit">${LABEL[c.channel]}</button></form>`,
+    `<h1>${esc(c.lead.name)}</h1><p>Ao confirmar, o contato fica registrado no seu e-mail.</p><form method="post"><button class="${c.channel === 'whatsapp' ? 'g' : ''}" type="submit">${LABEL[c.channel]}</button></form>`,
   )
 }
 
@@ -97,15 +98,15 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       if (again?.q.contato_por !== me) return taken(lead.name, again?.q.contato_por)
     } else {
       await audit({ workspaceId: lead.workspace_id, actorType: 'system', actorId: null, action: 'lead.contato', entityType: 'prospect_lead', entityId: lead.id, metadata: { via: 'email', channel } })
-      // Os outros recebem outra clínica na hora (sem atrasar a abertura do telefone/WhatsApp).
+      // Reposição na hora, sem atrasar a abertura do telefone/WhatsApp.
       const others = recipientsOf(q).filter((e) => e !== me)
-      if (others.length) {
-        waitUntil(
-          leadsTick(db, lead.workspace_id, { to: others }).catch((e) => {
-            console.error('[leads/contato] falha ao enviar a próxima ficha', e instanceof Error ? e.message : 'erro')
-          }),
-        )
-      }
+      waitUntil(
+        (async () => {
+          for (const e of others.length ? others : [me]) await leadsTick(db, lead.workspace_id, { to: [e] })
+        })().catch((e) => {
+          console.error('[leads/contato] falha ao enviar a próxima ficha', e instanceof Error ? e.message : 'erro')
+        }),
+      )
     }
   }
   if (channel === 'whatsapp') return new Response(null, { status: 303, headers: { Location: whatsappUrl(briefFromLead(lead)), ...NO_STORE } })

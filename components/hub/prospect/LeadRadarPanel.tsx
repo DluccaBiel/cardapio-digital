@@ -71,7 +71,7 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
         <div>
           <h2 className="uc-title text-[20px] text-[#F7F5F1]">Radar · clínicas odontológicas (DF e entorno)</h2>
           <p className="mt-0.5 max-w-[720px] text-[12px] text-[#8E8A86]">
-            Uma ficha por vez no e-mail da equipe, dentro da janela, sem repetir clínica. Quem clicar primeiro em Ligar ou WhatsApp fica com ela; os outros recebem outra na hora. O radar nunca fala com a clínica.
+            Cada clínica vai para uma pessoa da equipe, em rodízio e sem repetir. Quem entra em contato recebe a próxima na hora. O radar nunca fala com a clínica.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -234,6 +234,11 @@ export function LeadRadarPanel({ ws, view }: { ws: string; view: RadarView }) {
                       </span>
                     ) : (
                       '—'
+                    )}
+                    {l.enviadaPara.length > 0 && (
+                      <span className="block max-w-[200px] truncate text-[10px] text-[#85817C]" title={l.enviadaPara.join(', ')}>
+                        {l.enviadaPara.length === 1 ? l.enviadaPara[0] : `${l.enviadaPara.length} pessoas`}
+                      </span>
                     )}
                   </td>
                   <td className="px-3 py-2.5">
