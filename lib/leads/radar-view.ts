@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { recipientsOf } from './contact'
 import { spDayStartIso } from '../whatsapp/schedule'
 
 /** Dados do radar para o menu Prospecção (lidos com a sessão do usuário — RLS). */
@@ -16,6 +17,8 @@ export type RadarLead = {
   /** E-mail de quem entrou em contato e por onde (ligar, whatsapp, atendido, painel). */
   contatoPor: string | null
   contatoCanal: string | null
+  /** Quem recebeu a ficha. */
+  enviadaPara: string[]
   foundAt: string
 }
 
@@ -83,6 +86,7 @@ export async function loadRadarView(db: SupabaseClient, ws: string): Promise<Rad
       atendidoAt: typeof q.atendido_at === 'string' ? q.atendido_at : null,
       contatoPor: typeof q.contato_por === 'string' ? q.contato_por : null,
       contatoCanal: typeof q.contato_canal === 'string' ? q.contato_canal : null,
+      enviadaPara: recipientsOf(q),
       foundAt: r.found_at as string,
     }
   })

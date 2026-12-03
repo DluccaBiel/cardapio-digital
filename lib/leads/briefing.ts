@@ -114,7 +114,7 @@ export function whatsappUrl(l: LeadBrief): string {
 }
 
 /** E-mail HTML (tabelas e estilos inline: Gmail/Outlook ignoram CSS de <style> e flex). */
-export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Date; attendedUrl?: string | null; callLink?: string | null; whatsappLink?: string | null } = {}): { subject: string; html: string; text: string } {
+export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Date; attendedUrl?: string | null; callLink?: string | null; whatsappLink?: string | null; solo?: boolean } = {}): { subject: string; html: string; text: string } {
   const now = opts.now ?? new Date()
   const items = bant(l, now)
   const place = [l.city, l.uf].filter(Boolean).join('/')
@@ -196,7 +196,7 @@ export function leadBriefingEmail(l: LeadBrief, opts: { test?: boolean; now?: Da
   ${opts.attendedUrl ? `<tr><td style="padding:2px 0 8px" align="center"><a href="${esc(opts.attendedUrl)}" style="display:inline-block;border:1px solid ${BRAND.line};color:${BRAND.text};text-decoration:none;font:700 13px Arial,Helvetica,sans-serif;padding:10px 18px;border-radius:6px">✅ Marcar como atendido</a></td></tr>` : ''}
   <tr><td style="padding:10px 0 0;font:11px Arial,Helvetica,sans-serif;line-height:1.5;color:${BRAND.muted}">
     Itens marcados como “indício” vêm de dados públicos e precisam ser confirmados na conversa. Depois do contato, marque no Undercut → Prospecção para este lead não voltar.
-    <br>${locked ? 'O primeiro da equipe que clicar fica com a clínica; os outros recebem outra na hora. Não encaminhe este e-mail: os botões são só seus.' : 'Enviado só para você pelo Undercut.'}
+    <br>${locked && opts.solo ? 'Esta clínica foi enviada só para você. Ao entrar em contato, você recebe a próxima na hora. Não encaminhe este e-mail: os botões são só seus.' : locked ? 'O primeiro da equipe que clicar fica com a clínica; os outros recebem outra na hora. Não encaminhe este e-mail: os botões são só seus.' : 'Enviado só para você pelo Undercut.'}
   </td></tr>
 </table></td></tr></table></body></html>`
 
