@@ -47,7 +47,41 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true
   }
   if (msg.type === 'pendingDone') {
-    ;(async () => { const { pending = {} } = await chrome.storage.local.get('pending'); if (sender.tab) delete pending[sender.tab.id]; await chrome.storage.local.set({ pending }); return true })().then(reply)
+    ;(async () => {
+      const { pending = {} } = await chrome.storage.local.get('pending')
+      const mine = sender.tab && pending[sender.tab.id]
+      if (sender.tab) delete pending[sender.tab.id]
+      await chrome.storage.local.set({ pending })
+      if (mine?.close) setTimeout(() => chrome.tabs.remove(sender.tab.id).catch(() => undefined), 4000) // aba aberta pela coleta automática
+      if (mine && msg.line) await chrome.storage.local.set({ screenLast: { at: Date.now(), line: `${mine.client_name}: ${msg.line}` } })
+      return true
+    })().then(reply)
+    return true
+  }
+  // Aba de geração PELA TELA: qual pedido ela representa.
+  if (msg.type === 'screenJobForMe') {
+    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); const j = sender.tab && screenJobs[sender.tab.id]; return j && Date.now() - j.at < 5 * 60_000 ? j : null })().then(reply)
+    return true
+  }
+  if (msg.type === 'screenDone') {
+    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); if (sender.tab && screenJobs[sender.tab.id]) { screenJobs[sender.tab.id].result = msg.line; await chrome.storage.local.set({ screenJobs }) } return true })().then(reply)
+    return true
+  }
+  // "Abrir PIX": a Meta manda para a página dela de pagamento de terceiros; só abre esse endereço exato.
+  if (msg.type === 'openThird') {
+    ;(async () => {
+      const { screenJobs = {} } = await chrome.storage.local.get('screenJobs')
+      const j = sender.tab && screenJobs[sender.tab.id]
+      if (!j || String(j.account_id) !== String(msg.account_id) || Math.abs(j.amount - msg.amount) > 0.004) return { ok: false, message: 'A aba não bate com o pedido. Não abri.' }
+      let u
+      try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
+      if (u.protocol !== 'https:' || u.hostname !== 'www.facebook.com' || !u.pathname.startsWith('/billing_interfaces/third_party_initialization/')) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
+      const tab = await chrome.tabs.create({ url: u.href, active: false })
+      const { pending = {} } = await chrome.storage.local.get('pending')
+      pending[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true }
+      await chrome.storage.local.set({ pending })
+      return { ok: true }
+    })().then(reply)
     return true
   }
   if (msg.type === 'capture') {
@@ -117,10 +151,36 @@ self.ucAutoTick = async function () {
       await chrome.storage.local.set({ tried: t })
     }
     const lines = res?.lines || ['A aba do Gerenciador não respondeu. Faça login no Facebook.']
+    // Contas que recusaram o pedido direto: segue a tela, uma por vez, cada uma na própria aba.
+    for (const it of (res?.screen || []).slice(0, 5)) lines.push(await screenJob(it))
     await chrome.storage.local.set({ autoLast: { at: Date.now(), lines } })
     return lines.join('\n')
   } finally {
     if (opened) await wait(3000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
     await chrome.storage.local.set({ autoLock: 0 })
   }
+}
+
+const DETAILS = (id) => `https://adsmanager.facebook.com/adsmanager/billing_hub/accounts/details?asset_id=${id}&act=${id}&payment_account_id=${id}`
+/** Abre a conta numa aba só dela e deixa o screen.js gerar o Pix pela tela. Espera até 3 min. */
+async function screenJob(item) {
+  if (!/^\d{5,25}$/.test(String(item.account_id))) return `${item.client_name}: conta inválida.`
+  const tab = await chrome.tabs.create({ url: DETAILS(item.account_id), active: false })
+  const { screenJobs = {} } = await chrome.storage.local.get('screenJobs')
+  for (const [id, j] of Object.entries(screenJobs)) if (Date.now() - j.at > 10 * 60_000) delete screenJobs[id]
+  screenJobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now() }
+  await chrome.storage.local.set({ screenJobs })
+  let line = null
+  const t0 = Date.now()
+  while (!line && Date.now() - t0 < 180_000) {
+    await wait(1500)
+    const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
+    line = s[tab.id]?.result || null
+  }
+  const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
+  delete s[tab.id]
+  await chrome.storage.local.set({ screenJobs: s })
+  await wait(4000) // deixa a Meta terminar de gravar antes de fechar
+  await chrome.tabs.remove(tab.id).catch(() => undefined)
+  return line || `${item.client_name}: a tela da Meta não respondeu em 3 min. Nada foi guardado.`
 }

@@ -16,3 +16,8 @@ Testes: `node scripts/test-pix-learn.mjs` (10) · `PW_EXPERIMENTAL_SERVICE_WORKE
 ## Coleta automática (v0.6.0)
 Ligada por padrão (caixa no botão PIX). A cada minuto o background lê a fila; se há pedido esperando, usa uma aba do Gerenciador (abre em segundo plano e fecha depois, se precisar) e gera sozinho. Cada pedido é tentado no máximo 1 vez a cada 15 min. Precisa estar logado no Facebook e na extensão. O envio aos grupos continua só com o OK no Undercut.
 Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-auto.mjs` (7). Os testes de Chrome bloqueiam a internet real (`--host-resolver-rules`).
+
+## Contas da segunda tela — dLocal (v0.7.0)
+Algumas contas (ex.: Império, Pingo Churrascaria) não aceitam o pedido direto (EBANX): a Meta responde "Forma de pagamento não disponível" e nada é criado. Nesses casos a coleta automática segue a TELA, numa aba só daquela conta (`screen.js`):
+Adicionar saldo → Outra → valor → confere que SÓ o PIX está marcado e que o "Valor total" é o pedido → Avançar → a janela que a Meta abriria (`www.facebook.com/billing_interfaces/third_party_initialization/`, às vezes direto, às vezes por "Abrir PIX") vira uma aba da extensão → `facebook.dlocal.com` → o código vem do botão "Copiar código" (`data-clipboard-text`), confere CRC e "Valor a pagar" e guarda para o seu OK. Nunca clica em cartão/boleto/outro meio nem em pagar. O Undercut aceita recebedor Facebook, EBANX ou DLOCAL.
+Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-screen.mjs` (7).

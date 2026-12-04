@@ -14,7 +14,25 @@
     if (e.source !== window) return
     if (e.data?.source === 'uc-pix-ctl') rec = e.data.on ? { account: String(e.data.account || ''), amount: Number(e.data.amount) || 0 } : null
     if (e.data?.source === 'uc-pix-run') generate(e.data).then((r) => window.postMessage({ source: 'uc-pix-result', id: e.data.id, ...r }, location.origin))
+    if (e.data?.source === 'uc-pix-popup') popupMode = Boolean(e.data.on)
   })
+
+  // ---------- "Abrir PIX" (segunda tela) ----------
+  // Só durante a geração automática pela tela: a janela que a Meta abriria vira uma aba que a extensão abre.
+  // Nada é guardado aqui: o endereço vai direto para a extensão, que confere o domínio antes de abrir.
+  let popupMode = false
+  const THIRD = /^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
+  const realOpen = window.open
+  window.open = function (u, ...rest) {
+    if (!popupMode) return realOpen.call(this, u, ...rest)
+    const seen = (x) => { try { const href = new URL(String(x), location.href).href; if (THIRD.test(href)) { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: href }, location.origin) } } catch { /* ignora */ } }
+    if (u) seen(u)
+    const loc = { assign: seen, replace: seen, toString: () => 'about:blank' }
+    Object.defineProperty(loc, 'href', { get: () => 'about:blank', set: seen })
+    const w = { closed: false, close() { this.closed = true }, focus() {}, blur() {}, postMessage() {}, opener: null, document: { write() {}, close() {}, open() {}, title: '' } }
+    Object.defineProperty(w, 'location', { get: () => loc, set: seen })
+    return w
+  }
 
   // ---------- filtro do relatório ----------
   const SECRET_KEY = /^(fb_dtsg|fb_dtsg_ag|lsd|jazoest|av|dpr|ph|access_token|token|session|cookie|qpl_active_flow_ids|x_fb_lsd|_reqname|_reqsrc|_sessionid|cquick|cquick_token|ctarget|__(a|aaid|user|req|hs|dyn|csr|rev|s|hsi|comet_req|ccg|spin_[a-z]+|jssesw|hblp|hsdp|crn|bid|activeScenarioIDs|activeScenarios|interactionsMetadata|crash_obid|dr)|__relay_internal__\w*)$|token|hash|secret|password|senha|cuid|session_id|cookie/i
@@ -176,7 +194,7 @@
     const step = res?.data?.billing_add_funds?.paymentStep
     if (!step) {
       const msg = String(res?.errors?.[0]?.summary || res?.errors?.[0]?.message || res?.error?.message || 'A Meta recusou o pedido.').slice(0, 160)
-      return { ok: false, error: `${msg} Se continuar, gere um Pix pela tela uma vez (a Meta pode ter mudado).` }
+      return { ok: false, refused: true, error: msg }
     }
     const links = []
     walk(step, (v) => { if (typeof v === 'string' && /^https:\/\/[\w.-]*ebanx\.com\//.test(v)) links.push(v) })

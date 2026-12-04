@@ -125,9 +125,17 @@
     })
   }
   /** Gera o Pix de um pedido, confere e guarda no Undercut. Nunca troca de meio de pagamento. */
-  async function generateOne(item) {
+  const generateOne = async (item) => {
+    const r = await generateOneR(item)
+    return r.screen ? `${item.client_name}: esta conta usa outra tela do Pix. Deixe a coleta automática ligada (ela segue a tela sozinha).` : r.line
+  }
+  async function generateOneR(item) {
     const r = await ask(item)
-    if (!r.ok) return `${item.client_name}: ${r.error}`
+    // Recusa da Meta (nada foi criado): a conta usa outro caminho → a extensão segue a tela sozinha.
+    if (!r.ok) return { line: `${item.client_name}: ${r.error}`, screen: Boolean(r.refused) }
+    return { line: await finishOne(item, r) }
+  }
+  async function finishOne(item, r) {
     if (r.payer && r.payer !== String(item.account_id)) return `${item.client_name}: a Meta devolveu outra conta. Nada foi guardado.`
     if (r.cents != null && Math.round(item.amount * 100) !== r.cents) return `${item.client_name}: a Meta devolveu outro valor. Nada foi guardado.`
     if (r.code) {
@@ -169,12 +177,12 @@
       const probe = await ask({ account_id: '0', amount: 0, client_name: '' }).catch(() => null)
       if (probe && /sessão/.test(probe.error || '')) return { retry: true }
       running = true
-      const lines = []
+      const lines = [], screen = []
       try {
-        for (const it of msg.items) { lines.push(await generateOne(it)); await new Promise((ok) => setTimeout(ok, 2500)) }
+        for (const it of msg.items) { const r = await generateOneR(it); if (r.screen) screen.push(it); else lines.push(r.line); await new Promise((ok) => setTimeout(ok, 2500)) }
       } finally { running = false }
       say(`Coleta automática:\n${lines.join('\n')}`)
-      return { lines }
+      return { lines, screen }
     })().then(reply)
     return true
   })

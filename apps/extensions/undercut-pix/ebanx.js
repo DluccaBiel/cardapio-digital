@@ -1,4 +1,4 @@
-// Tela da EBANX aberta pela extensão: lê o código Pix e guarda para a conta e o valor que ABRIRAM esta aba.
+// Tela do Pix (EBANX ou dLocal) aberta pela extensão: lê o código Pix e guarda para a conta e o valor que ABRIRAM esta aba.
 // Só age em abas que a própria extensão abriu (o background lembra qual conta cada aba representa).
 ;(async () => {
   if (window.top !== window) return
@@ -20,16 +20,18 @@
   for (let i = 0; i < 90; i++) {
     const codes = new Set()
     document.querySelectorAll('input,textarea').forEach((e) => shown(e) && (e.value.replace(/[\r\n\t]/g, '').trim().match(RE) || []).forEach((c) => codes.add(c)))
+    // dLocal: o código só existe no botão "Copiar código" (data-clipboard-text).
+    document.querySelectorAll('button[data-clipboard-text]').forEach((e) => shown(e) && (e.getAttribute('data-clipboard-text').replace(/[\r\n\t]/g, '').trim().match(RE) || []).forEach((c) => codes.add(c)))
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     while (w.nextNode()) if (w.currentNode.nodeValue.includes('00020') && shown(w.currentNode.parentElement)) (w.currentNode.parentElement.textContent.replace(/[\r\n\t]/g, '').match(RE) || []).forEach((c) => codes.add(c))
     if (codes.size > 1) return say('Há mais de um código nesta tela. Copie e use "Colar um Pix" no Undercut.')
     if (codes.size === 1) {
-      const values = [...new Set((document.body.innerText.match(/R\$\s?[\d.]+,\d{2}/g) || []).map(money))]
+      const values = [...new Set((document.body.innerText.match(/R\$\s?\d[\d.]*(?:,\d{2})?/g) || []).map(money))]
       if (values.length && !values.some((v) => Math.abs(v - p.amount) < 0.005)) return say('O valor desta tela não é o pedido. Nada foi guardado.')
       const code = [...codes][0]
       if (!crcOk(code)) return say('O código desta tela está incompleto. Copie e use "Colar um Pix" no Undercut.')
       const r = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: p.account_id, amount: p.amount, code } })
-      await chrome.runtime.sendMessage({ type: 'pendingDone' })
+      await chrome.runtime.sendMessage({ type: 'pendingDone', line: r.message })
       return say(r.message)
     }
     await new Promise((ok) => setTimeout(ok, 1000))
