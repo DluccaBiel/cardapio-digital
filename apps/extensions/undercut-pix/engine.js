@@ -129,7 +129,10 @@
     busy = true
     try {
       const { learn, run } = await chrome.storage.local.get(['learn', 'run'])
-      if (learn) await learnTick(learn)
+      // Ensinar antigo sem horário: anota agora; some sozinho depois de 10 min.
+      if (learn && !learn.at) await set({ learn: { ...learn, at: Date.now() } })
+      else if (learn && Date.now() - learn.at > 10 * 60_000) await chrome.storage.local.remove('learn')
+      else if (learn) await learnTick(learn)
       else if (run) await runTick(run)
     } catch (e) { /* extensão recarregada: para em silêncio */ } finally { busy = false }
   }, 1000)

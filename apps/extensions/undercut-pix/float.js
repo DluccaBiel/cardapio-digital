@@ -34,6 +34,7 @@
       <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0"><input type="checkbox" id="auto" style="width:auto;height:auto;margin:0"> Coletar o Pix sozinho (a cada minuto)</label><p id="last" style="font-size:11px"></p>
       <h3 style="margin-top:12px">Fila do Undercut</h3><div id="queue"><p>Carregando…</p></div>
       <button class="b" id="all" hidden>Gerar Pix de todos</button>
+      <button class="b g" id="diag">Copiar diagnóstico</button>
       <button class="b g" id="grab">Guardar o Pix desta tela no Undercut</button>
       <p id="msg"></p></div><button class="fab" title="Undercut · PIX">PIX<i></i></button></div>`
   const $ = (id) => root.getElementById(id)
@@ -179,6 +180,10 @@
     if (autoLast) $('last').textContent = `Última coleta ${new Date(autoLast.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${autoLast.lines.join(' · ')}`
   })
 
+  $('diag').addEventListener('click', async () => {
+    const s = await chrome.storage.local.get(['recipe', 'learn', 'run', 'log', 'auto', 'autoLast', 'pixTemplate', 'tried'])
+    try { await navigator.clipboard.writeText(pixReport({ version: chrome.runtime.getManifest().version, ...s })); say('Diagnóstico copiado. Cole na conversa.') } catch { say('Não consegui copiar.') }
+  })
   $('all').addEventListener('click', async () => {
     if (running) return
     running = true
