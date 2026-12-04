@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { DISPAROS_ENABLED } from '../features'
+import { sendNextPix } from '../pix/send'
 import { renderReportCard } from '../reports/card'
 import type { ReportPayload } from '../reports/format'
 import { runSchedule } from '../reports/run-schedule'
@@ -24,11 +25,12 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
 
 /** Última mensagem que NÓS enviamos (relatório ou disparo) — base do intervalo mínimo. */
 async function lastSentAt(db: SupabaseClient, ws: string): Promise<number> {
-  const [r, b] = await Promise.all([
+  const [r, b, p] = await Promise.all([
     db.from('reports').select('sent_at').eq('workspace_id', ws).not('sent_at', 'is', null).order('sent_at', { ascending: false }).limit(1),
     db.from('broadcast_recipients').select('sent_at').eq('workspace_id', ws).not('sent_at', 'is', null).order('sent_at', { ascending: false }).limit(1),
+    db.from('pix_topups').select('sent_at').eq('workspace_id', ws).not('sent_at', 'is', null).order('sent_at', { ascending: false }).limit(1),
   ])
-  const t = [r.data?.[0]?.sent_at, b.data?.[0]?.sent_at].filter(Boolean).map((x) => Date.parse(x as string))
+  const t = [r.data?.[0]?.sent_at, b.data?.[0]?.sent_at, p.data?.[0]?.sent_at].filter(Boolean).map((x) => Date.parse(x as string))
   return t.length ? Math.max(...t) : 0
 }
 
@@ -232,7 +234,10 @@ export async function whatsappTick(db: SupabaseClient, ws: string, deadline: num
       await sleep(ms)
     }
     // Alterna relatórios e disparos para nenhum dos dois ficar parado (disparos só com o menu ativo).
-    const did = !DISPAROS_ENABLED
+    // Pix aprovado vai na frente.
+    const did = (await sendNextPix(db, ws, name))
+      ? true
+      : !DISPAROS_ENABLED
       ? await sendNextReport(db, ws, name)
       : turn % 2 === 0
         ? (await sendNextReport(db, ws, name)) || (await sendNextBroadcast(db, ws, name))

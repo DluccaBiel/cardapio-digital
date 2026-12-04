@@ -7,3 +7,6 @@
  * Para religar, troque para true (os dados de campanhas continuam no banco).
  */
 export const DISPAROS_ENABLED = false
+
+/** SDR escondido em 03/12/2026: o menu deu lugar ao Abastecimento PIX. Dados e robô continuam; para voltar, troque para true. */
+export const SDR_ENABLED = false

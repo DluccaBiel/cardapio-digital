@@ -39,7 +39,9 @@ function cardapiowebIds(): string[] {
  * fica fora de EXTENSION_SLUGS/Platform e tem escopos próprios (sdr:*).
  */
 export const SDR_EXTENSION_SLUG = 'undercut-sdr' as const
-export const LOGIN_EXTENSION_SLUGS = [...EXTENSION_SLUGS, SDR_EXTENSION_SLUG] as const
+/** Extensão do Abastecimento PIX (também não é canal de loja; escopos pix:*). */
+export const PIX_EXTENSION_SLUG = 'undercut-pix' as const
+export const LOGIN_EXTENSION_SLUGS = [...EXTENSION_SLUGS, SDR_EXTENSION_SLUG, PIX_EXTENSION_SLUG] as const
 export type LoginExtensionSlug = (typeof LOGIN_EXTENSION_SLUGS)[number]
 
 export function isExtensionSlug(v: unknown): v is ExtensionSlug {

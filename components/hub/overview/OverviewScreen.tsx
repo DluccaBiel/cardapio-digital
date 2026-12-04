@@ -323,7 +323,7 @@ export function OverviewScreen({
   const [delivery, setDelivery] = useState('')
   const [editor, setEditor] = useState('')
   const [weekPending, setWeekPending] = useState(false)
-  const [period, setPeriod] = useState('')
+  const [period, setPeriod] = useState(ws && canRead ? 'last30' : '') // abre sempre nos últimos 30 dias
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' } | null>(null)
   const [order, setOrder] = useState<ColumnId[]>(COLUMNS.map((column) => column.id))
   const [hidden, setHidden] = useState<ColumnId[]>(() => hiddenFor('performance'))
@@ -1538,8 +1538,8 @@ function ClientCell({ client, onOpen }: { client: MockClient; onOpen: () => void
   return (
     <div className="flex min-w-0 items-start gap-2.5">
       <span
-        className={cn('mt-[6px] shrink-0', health === 'risk' ? 'uc-live-dot' : 'h-[9px] w-[9px] rounded-full')}
-        style={health === 'risk' ? { color } : { background: color, boxShadow: `0 0 8px ${color}99` }}
+        className={cn('mt-[6px] shrink-0', health === 'risk' ? 'uc-lamp uc-lamp-blink' : health === 'ok' ? 'uc-lamp uc-lamp-soft' : 'uc-lamp')}
+        style={{ color }}
         title={`${HEALTH_LABEL[health]} · ${client.healthReason ?? ''}`}
         aria-label={`Status: ${HEALTH_LABEL[health]}`}
       >

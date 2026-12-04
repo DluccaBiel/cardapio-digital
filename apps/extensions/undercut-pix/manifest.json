@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Undercut · Abastecimento PIX",
+  "version": "0.1.0",
+  "description": "Lê o Pix que você gerou na tela de pagamento da Meta e guarda no Undercut para conferência. Não gera, não paga e não envia nada ao cliente.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": ["https://undercuthub.vercel.app/*"],
+  "action": { "default_title": "Undercut · Abastecimento PIX", "default_popup": "popup.html", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" } },
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
