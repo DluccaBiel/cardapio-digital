@@ -53,7 +53,7 @@ $('cap').addEventListener('click', async () => {
   } catch (e) { say(e.message) } finally { $('cap').disabled = false }
 })
 const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
-const allow = () => chrome.permissions.request({ origins: ['https://*.facebook.com/*'] })
+const allow = async () => true // permissão do Facebook já vem na instalação (botão flutuante)
 async function status() {
   const { recipe, learn, run, lastMessage } = await chrome.storage.local.get(['recipe', 'learn', 'run', 'lastMessage'])
   $('recipe').textContent = learn ? 'Ensinando agora…' : recipe ? `Já aprendi ${recipe.steps.length} passos.` : 'Ainda não aprendi.'
@@ -69,7 +69,7 @@ $('learn').addEventListener('click', async () => {
   const id = ['asset_id', 'act', 'account_id', 'payment_account_id'].map((k) => new URL(tab.url).searchParams.get(k)?.replace('act_', '')).find((v) => /^\d{5,25}$/.test(v || ''))
   if (!id) return say('O endereço desta página não mostra o número da conta. Abra o pagamento da conta e tente de novo.')
   await chrome.storage.local.remove('run')
-  await chrome.storage.local.set({ learn: { steps: [], amount, tabId: tab.id, startUrl: tab.url.replaceAll(id, '{CONTA}') } })
+  await chrome.storage.local.set({ learn: { at: Date.now(), steps: [], amount, tabId: tab.id, startUrl: tab.url.replaceAll(id, '{CONTA}') } })
   await chrome.runtime.sendMessage({ type: 'inject', tabId: tab.id }); window.close()
 })
 async function start(t) {
@@ -84,4 +84,8 @@ async function start(t) {
   await chrome.tabs.update(tab.id, { url, active: true })
 }
 $('halt').addEventListener('click', async () => { await chrome.storage.local.remove(['learn', 'run']); say('Parado.'); status() })
+$('rep').addEventListener('click', async () => {
+  const s = await chrome.storage.local.get(['recipe', 'learn', 'run', 'log', 'auto', 'autoLast', 'pixTemplate', 'tried']) // sem a chave
+  try { await navigator.clipboard.writeText(pixReport({ version: chrome.runtime.getManifest().version, ...s })); say('Relatório copiado. Cole na conversa.') } catch { say('Não consegui copiar. Tente de novo.') }
+})
 show(); status()

@@ -2,7 +2,22 @@
 Instalar: `chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação → esta pasta.
 Fluxo: abra o Pix na Meta → clique na extensão → **Guardar o Pix desta tela** → confira e dê o OK no Undercut.
 **Ensinar:** abra o pagamento da conta na Meta, escreva o valor, clique em **Ensinar** e gere o Pix como sempre. **Gerar:** em cada pedido da fila, repete os passos e PARA; o clique que gera o Pix é seu. Depois guarda sozinha.
-Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pagar ou remover. Não guarda valor, conta, código nem o que você digita. Não paga e não envia. Permissão do Facebook é opcional e só pedida em Ensinar/Gerar (exceção à regra de hosts). Teste: `node scripts/test-pix-extension.mjs`. Login: só dono/coordenador (escopos `pix:ler`/`pix:escrever`).
+Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pagar ou remover. Não guarda valor, conta, código nem o que você digita. Não paga e não envia. Permissão do Facebook (adsmanager/business/www) vem na instalação para o botão flutuante (exceção à regra de hosts, pedida pelo usuário em 04/12/2026).
+
+**Aprender (botão PIX flutuante):** no Gerenciador com `act=` no endereço, escreva o valor, clique em Aprender, gere o Pix, clique em Terminar e baixe/copie o relatório. Grava cliques e o FORMATO dos pedidos que o site faz (como a extensão iFood), trocando conta, valor e código por {CONTA}/{VALOR}/{CODIGO_PIX}; tokens/cookies/cabeçalhos nunca. Teste: `node scripts/test-pix-extension.mjs`. Login: só dono/coordenador (escopos `pix:ler`/`pix:escrever`).
 ## API para outra extensão (chave `X-API-Key` do login com `extension: "undercut-pix"`)
 - `GET /api/v1/pix/queue` → `[{ id, account_id, account_name, client_name, amount }]`
 - `POST /api/v1/pix/capture` `{ account_id, amount, code, expires_at? }` → guarda para conferência. O cliente vem do número da conta **lido na tela**; nunca envie o número da fila sem conferir. Recusa: valor diferente, recebedor que não é o Facebook, código repetido/vencido, conta sem cliente ou grupo.
+
+## Gerar pelo botão PIX (v0.5.0)
+No Gerenciador, o botão **PIX** mostra a fila do Undercut. **Gerar Pix** (um) ou **Gerar Pix de todos**: a extensão repete o pedido da própria Meta que cria o Pix (`BillingThirdPartyAddFundsStateInitMutation`), sempre com `platformized_ebanx_pix_BR`, usando a sessão da aba (que nunca sai da página). Confere conta (`payer_id`), valor em centavos e o código antes de guardar. Se a Meta mandar para a tela da EBANX, abre a tela, lê o código e guarda para a conta que abriu a aba. Molde reaprendido sozinho quando você gera um Pix pela tela; molde de cartão/boleto nunca é aceito.
+Testes: `node scripts/test-pix-learn.mjs` (10) · `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-generate.mjs` (11) · `node scripts/test-pix-extension.mjs` (12).
+
+## Coleta automática (v0.6.0)
+Ligada por padrão (caixa no botão PIX). A cada minuto o background lê a fila; se há pedido esperando, usa uma aba do Gerenciador (abre em segundo plano e fecha depois, se precisar) e gera sozinho. Cada pedido é tentado no máximo 1 vez a cada 15 min. Precisa estar logado no Facebook e na extensão. O envio aos grupos continua só com o OK no Undercut.
+Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-auto.mjs` (7). Os testes de Chrome bloqueiam a internet real (`--host-resolver-rules`).
+
+## Contas da segunda tela — dLocal (v0.7.0)
+Algumas contas (ex.: Império, Pingo Churrascaria) não aceitam o pedido direto (EBANX): a Meta responde "Forma de pagamento não disponível" e nada é criado. Nesses casos a coleta automática segue a TELA, numa aba só daquela conta (`screen.js`):
+Adicionar saldo → Outra → valor → confere que SÓ o PIX está marcado e que o "Valor total" é o pedido → Avançar → a janela que a Meta abriria (`www.facebook.com/billing_interfaces/third_party_initialization/`, às vezes direto, às vezes por "Abrir PIX") vira uma aba da extensão → `facebook.dlocal.com` → o código vem do botão "Copiar código" (`data-clipboard-text`), confere CRC e "Valor a pagar" e guarda para o seu OK. Nunca clica em cartão/boleto/outro meio nem em pagar. O Undercut aceita recebedor Facebook, EBANX ou DLOCAL.
+Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-screen.mjs` (7).

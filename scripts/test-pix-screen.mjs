@@ -1,0 +1,102 @@
+// Coleta automática PELA TELA (contas da segunda tela, dLocal) num Chrome de teste com telas FALSAS — nunca a Meta real.
+// O pedido direto é recusado → a extensão abre a conta, escolhe Outra/valor/PIX, confere o total, Avançar,
+// pega a janela que a Meta abriria (third_party_initialization) e lê o código na dLocal (botão "Copiar código").
+// PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-screen.mjs
+import { chromium } from '@playwright/test'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+let pass = 0, fail = 0
+const log = (ok, m) => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${m}`) }
+const ext = path.resolve('apps/extensions/undercut-pix')
+const crc = (s) => { let c = 0xffff; for (const ch of s) { c ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff } return c.toString(16).toUpperCase().padStart(4, '0') }
+const f = (id, v) => id + String(v.length).padStart(2, '0') + v
+const pix = (n) => { const s = f('00', '01') + f('26', f('00', 'br.gov.bcb.pix') + f('25', `pix.dlocal.com/qr/${n}`)) + f('52', '0000') + f('53', '986') + f('58', 'BR') + f('59', 'DLOCAL') + f('60', 'SAO PAULO') + f('62', f('05', '***')) + '6304'; return s + crc(s) }
+const D = '2337409858502640'
+let queue = [{ id: 'd', account_id: D, account_name: 'Conta D', client_name: 'Cliente D', amount: 300 }]
+let shownAmount = 300 // o que a dLocal mostra
+let cardDefault = false // tela com o cartão já marcado
+const captured = [], mutations = []
+const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div><script>
+fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', lsd: 'SEGREDO-LSD', __user: '61550000000000', __a: '1', doc_id: '111', fb_api_req_friendly_name: 'BillingHubLoad', variables: '{}' }) })
+document.getElementById('add').onclick = () => {
+  const d = document.createElement('div'); d.setAttribute('role', 'dialog')
+  d.innerHTML = '<h2>Adicionar fundos</h2><div role="button" id="outra">Outra</div><label for="v">Valor</label><input id="v" type="text">' +
+    '<div role="radio" id="pix" aria-checked="${cardDefault ? 'false' : 'true'}">PIX <span>Recomendação</span></div><div role="radio" id="card" aria-checked="${cardDefault ? 'true' : 'false'}">Cartão de crédito ou débito</div>' +
+    '<p>Valor total</p><p id="tot">R$ 7.965,54</p><div role="button" id="next">Avançar</div>'
+  document.getElementById('app').append(d)
+  const v = document.getElementById('v')
+  v.addEventListener('input', () => { const n = Number(v.value.replace(/[^\\d,]/g, '').replace(',', '.')); document.getElementById('tot').textContent = 'R$ ' + n.toFixed(2).replace('.', ',') })
+  for (const id of ['pix', 'card']) document.getElementById(id).onclick = () => { for (const o of ['pix', 'card']) document.getElementById(o).setAttribute('aria-checked', String(o === id)) }
+  document.getElementById('next').onclick = () => {
+    const w = window.open('')
+    setTimeout(() => { w.location.href = 'https://www.facebook.com/billing_interfaces/third_party_initialization/?billing_token=SEGREDO-TOKEN'; d.innerHTML = '<p>Continue a adicionar saldo à sua conta com PIX</p><div role="button">Voltar para PIX</div>' }, 400)
+  }
+}
+</script>`
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ucpix-'))
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--host-resolver-rules=MAP * ~NOTFOUND'] /* nunca a internet real */ })
+await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
+  if (r.request().url().endsWith('/queue')) return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: queue }) })
+  captured.push(JSON.parse(r.request().postData()))
+  return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ data: { client_name: 'Cliente D' } }) })
+})
+await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ status: 302, headers: { location: 'https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X' } }))
+await ctx.route('https://facebook.dlocal.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>Meta</p><p>Valor a pagar: R$ ${shownAmount}</p><div class="copy-button"><button data-clipboard-text="${pix('D' + shownAmount)}">Copiar código</button></div>` }))
+await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
+  const u = new URL(r.request().url())
+  if (u.pathname === '/api/graphql/') {
+    const b = new URLSearchParams(r.request().postData() || '')
+    if (b.get('fb_api_req_friendly_name') === 'BillingThirdPartyAddFundsStateInitMutation') { mutations.push(1); return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ errors: [{ summary: 'Forma de pagamento não disponível' }] }) }) }
+    return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' })
+  }
+  return r.fulfill({ contentType: 'text/html; charset=utf-8', body: details() })
+})
+// Aba aberta pela extensão antes do Playwright interceptar cai em erro de DNS (só no teste): recarrega uma vez.
+ctx.on('page', (p) => { let n = 0; const iv = setInterval(() => { if (p.isClosed() || ++n > 20) return clearInterval(iv); if (p.url().startsWith('chrome-error')) p.reload().catch(() => undefined) }, 700) })
+if (process.env.DBG) {
+  ctx.on('page', (p) => { p.on('console', (m) => console.log('CONSOLE', p.url().slice(0, 60), m.text().slice(0, 200))); p.on('pageerror', (e) => console.log('PAGEERR', e.message)) })
+  setTimeout(async () => { for (const p of ctx.pages()) console.log('DOM', p.url(), JSON.stringify(await p.evaluate(() => document.documentElement.innerText.slice(0, 300)).catch((e) => String(e)))) }, 25000)
+}
+let [sw] = ctx.serviceWorkers()
+if (!sw) sw = await ctx.waitForEvent('serviceworker')
+await sw.evaluate(() => chrome.storage.local.set({ key: 'ck_live_teste' }))
+const tick = () => sw.evaluate(() => self.ucAutoTick())
+const reset = () => sw.evaluate(() => chrome.storage.local.set({ tried: {}, autoLock: 0 }))
+try {
+  const r1 = await tick()
+  log(mutations.length === 1, 'tenta primeiro o pedido direto (recusado: nada criado)')
+  log(/abrindo a segunda tela/.test(r1), `segue a tela sozinho: ${r1.split('\n').pop()}`)
+  const t0 = Date.now()
+  while (!captured.length && Date.now() - t0 < 30000) await new Promise((ok) => setTimeout(ok, 500))
+  log(captured.length === 1 && captured[0].account_id === D && captured[0].amount === 300 && captured[0].code === pix('D300'), 'lê o código na dLocal e guarda com a conta e o valor do pedido')
+  await new Promise((ok) => setTimeout(ok, 6000))
+  const left = await sw.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.url).filter((u) => /facebook|dlocal/.test(u)))
+  log(left.length === 0, `fecha as abas que abriu ${left.join(' ')}`)
+
+  // dLocal mostra outro valor → não guarda
+  await reset(); shownAmount = 250
+  await tick()
+  await new Promise((ok) => setTimeout(ok, 8000))
+  log(captured.length === 1, 'valor diferente na dLocal: nada é guardado')
+
+  // Cartão marcado por padrão → a extensão troca para PIX e confere
+  await reset(); shownAmount = 300; cardDefault = true
+  await tick()
+  const t1 = Date.now()
+  while (captured.length < 2 && Date.now() - t1 < 30000) await new Promise((ok) => setTimeout(ok, 500))
+  log(captured.length === 2, 'com cartão marcado, troca para PIX antes de avançar')
+
+  // Conta da aba diferente do pedido → para
+  await reset(); cardDefault = false
+  queue = [{ id: 'e', account_id: 'abc', account_name: 'x', client_name: 'Cliente E', amount: 300 }]
+  const r4 = await tick()
+  log(captured.length === 2 && /inválid/.test(r4), 'conta inválida: não abre nada')
+} catch (e) {
+  log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
+} finally {
+  await ctx.close()
+  console.log(`\n${pass} passou · ${fail} falhou`)
+  process.exit(fail ? 1 : 0)
+}

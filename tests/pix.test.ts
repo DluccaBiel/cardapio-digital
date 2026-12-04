@@ -19,6 +19,9 @@ describe('código Pix', () => {
     expect(parsePix(code().replace('ABC123', 'ABC124'))).toMatchObject({ ok: false })
     expect(parsePix(code().slice(0, -3))).toMatchObject({ ok: false })
     expect(parsePix(code({ merchant: 'Fulano de Tal' }))).toMatchObject({ ok: false, error: expect.stringContaining('Fulano') })
+    expect(parsePix(code({ merchant: 'DLOCAL' }))).toMatchObject({ ok: true, merchant: 'DLOCAL' })
+    expect(parsePix(code({ merchant: 'EBANX LTDA' }))).toMatchObject({ ok: true })
+    expect(parsePix(code({ merchant: 'Loja DLOCALIZADA' }))).toMatchObject({ ok: false })
   })
 })
 

@@ -36,7 +36,8 @@ export function parsePix(raw: string): PixCode {
   const isPix = Array.from(f.entries()).some(([id, v]) => Number(id) >= 26 && Number(id) <= 51 && tlv(v)?.get('00')?.toLowerCase() === 'br.gov.bcb.pix')
   if (!isPix || f.get('53') !== '986' || f.get('58') !== 'BR') return { ok: false, error: 'Este código não é um Pix em reais.' }
   const merchant = f.get('59') ?? ''
-  if (!/facebook|\bmeta\b/i.test(merchant)) return { ok: false, error: `O recebedor deste Pix é "${merchant.slice(0, 40)}", e não o Facebook.` }
+  // Recebedores do Pix da Meta: a própria Meta ou os parceiros oficiais de pagamento dela no Brasil (EBANX, dLocal).
+  if (!/facebook|\bmeta\b|^dlocal\b|^ebanx\b/i.test(merchant.trim())) return { ok: false, error: `O recebedor deste Pix é "${merchant.slice(0, 40)}", e não o Facebook (nem a EBANX/dLocal).` }
   const a = f.get('54')
   const amount = a ? Number(a) : null
   if (amount !== null && !(amount > 0)) return { ok: false, error: 'O valor dentro do código Pix é inválido.' }
