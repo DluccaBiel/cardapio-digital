@@ -8,5 +8,5 @@ button:disabled{opacity:.5}ul{list-style:none;margin:8px 0;padding:0}li{border:1
 </style></head><body>
 <h1>Abastecimento PIX</h1>
 <form id="login" hidden><input id="email" type="email" placeholder="E-mail do Undercut" required><input id="pass" type="password" placeholder="Senha" required><input id="wsp" placeholder="Workspace (se pedir)" hidden><button>Entrar</button></form>
-<section id="app" hidden><button id="cap">Guardar o Pix desta tela</button><small style="margin-top:6px">Abra o Pix na Meta antes de clicar.</small><ul id="list"></ul><button class="g" id="out">Sair</button></section>
+<section id="app" hidden><button id="cap">Guardar o Pix desta tela</button><small style="margin-top:6px">Abra o Pix na Meta antes de clicar.</small><div style="margin-top:10px;display:flex;gap:6px"><input id="amt" inputmode="decimal" placeholder="Valor que vou gerar" style="margin:0"><button id="learn" style="width:auto;white-space:nowrap">Ensinar</button></div><small id="recipe"></small><button class="g" id="halt" hidden>Parar</button><ul id="list"></ul><button class="g" id="out">Sair</button></section>
 <p id="msg" role="status"></p><script src="reader.js"></script><script src="popup.js"></script></body></html>

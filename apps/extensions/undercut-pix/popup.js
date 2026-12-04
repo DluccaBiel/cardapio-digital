@@ -21,8 +21,9 @@ async function list() {
     $('list').replaceChildren(...q.map((t) => {
       const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('small'), a = document.createElement('a')
       b.textContent = `${t.client_name} · ${brl(t.amount)}`; s.textContent = `${t.account_name} · ${t.account_id}`
+      const g = document.createElement('button'); g.textContent = 'Gerar (repetir passos)'; g.style.marginTop = '6px'; g.addEventListener('click', () => start(t))
       a.textContent = 'Abrir pagamento na Meta'; a.target = '_blank'; a.rel = 'noreferrer'; a.href = `https://business.facebook.com/billing_hub/payment_settings?asset_id=${encodeURIComponent(t.account_id)}`
-      li.append(b, s, a); return li
+      li.append(b, s, a, g); return li
     }))
     if (!q.length) say('Nenhum pedido esperando Pix.')
   } catch (e) { say(e.message) }
@@ -51,4 +52,36 @@ $('cap').addEventListener('click', async () => {
     say(`Guardado: ${d.client_name} · ${brl(res[0].amount)}\nConfira e dê o OK no Undercut.`); list()
   } catch (e) { say(e.message) } finally { $('cap').disabled = false }
 })
-show()
+const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
+const allow = () => chrome.permissions.request({ origins: ['https://*.facebook.com/*'] })
+async function status() {
+  const { recipe, learn, run, lastMessage } = await chrome.storage.local.get(['recipe', 'learn', 'run', 'lastMessage'])
+  $('recipe').textContent = learn ? 'Ensinando agora…' : recipe ? `Já aprendi ${recipe.steps.length} passos.` : 'Ainda não aprendi.'
+  $('halt').hidden = !learn && !run
+  if (lastMessage) { say(lastMessage); chrome.storage.local.remove('lastMessage') }
+}
+$('learn').addEventListener('click', async () => {
+  const amount = Number($('amt').value.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+  if (!(amount >= 1)) return say('Escreva o valor que você vai gerar.')
+  if (!(await allow())) return say('Preciso da permissão do Facebook para aprender.')
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  if (!META.test(tab?.url || '')) return say('Abra a página de pagamento da conta na Meta antes.')
+  const id = ['asset_id', 'act', 'account_id', 'payment_account_id'].map((k) => new URL(tab.url).searchParams.get(k)?.replace('act_', '')).find((v) => /^\d{5,25}$/.test(v || ''))
+  if (!id) return say('O endereço desta página não mostra o número da conta. Abra o pagamento da conta e tente de novo.')
+  await chrome.storage.local.remove('run')
+  await chrome.storage.local.set({ learn: { steps: [], amount, tabId: tab.id, startUrl: tab.url.replaceAll(id, '{CONTA}') } })
+  await chrome.runtime.sendMessage({ type: 'inject', tabId: tab.id }); window.close()
+})
+async function start(t) {
+  const { recipe } = await chrome.storage.local.get('recipe')
+  if (!recipe) return say('Ensine uma vez antes.')
+  if (!(await allow())) return say('Preciso da permissão do Facebook.')
+  const url = recipe.startUrl.replaceAll('{CONTA}', t.account_id)
+  if (!META.test(url)) return say('Endereço aprendido inválido. Ensine de novo.')
+  await chrome.storage.local.remove('learn')
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false })
+  await chrome.storage.local.set({ run: { account_id: t.account_id, amount: t.amount, step: 0, at: Date.now(), stepAt: Date.now(), tabId: tab.id } })
+  await chrome.tabs.update(tab.id, { url, active: true })
+}
+$('halt').addEventListener('click', async () => { await chrome.storage.local.remove(['learn', 'run']); say('Parado.'); status() })
+show(); status()

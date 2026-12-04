@@ -3,7 +3,9 @@ function readPix() {
   const RE = /00020\d[\s\S]{40,560}?6304[0-9A-Fa-f]{4}/g
   const clean = (s) => s.replace(/[\r\n\t]/g, '')
   const hits = []
-  const look = (el, text) => { for (const m of clean(text || '').match(RE) || []) hits.push({ el, code: m }) }
+  // Só o que está na tela: scripts e elementos escondidos não contam.
+  const shown = (e) => e && !e.closest('script,style,noscript,template') && e.getClientRects().length > 0
+  const look = (el, text) => { if (!shown(el)) return; for (const m of clean(text || '').match(RE) || []) hits.push({ el, code: m }) }
   document.querySelectorAll('input,textarea').forEach((e) => look(e, e.value))
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   while (walk.nextNode()) if (walk.currentNode.nodeValue.includes('00020')) look(walk.currentNode.parentElement, walk.currentNode.parentElement.textContent)
