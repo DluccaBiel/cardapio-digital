@@ -8,3 +8,7 @@ Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pag
 ## API para outra extensão (chave `X-API-Key` do login com `extension: "undercut-pix"`)
 - `GET /api/v1/pix/queue` → `[{ id, account_id, account_name, client_name, amount }]`
 - `POST /api/v1/pix/capture` `{ account_id, amount, code, expires_at? }` → guarda para conferência. O cliente vem do número da conta **lido na tela**; nunca envie o número da fila sem conferir. Recusa: valor diferente, recebedor que não é o Facebook, código repetido/vencido, conta sem cliente ou grupo.
+
+## Gerar pelo botão PIX (v0.5.0)
+No Gerenciador, o botão **PIX** mostra a fila do Undercut. **Gerar Pix** (um) ou **Gerar Pix de todos**: a extensão repete o pedido da própria Meta que cria o Pix (`BillingThirdPartyAddFundsStateInitMutation`), sempre com `platformized_ebanx_pix_BR`, usando a sessão da aba (que nunca sai da página). Confere conta (`payer_id`), valor em centavos e o código antes de guardar. Se a Meta mandar para a tela da EBANX, abre a tela, lê o código e guarda para a conta que abriu a aba. Molde reaprendido sozinho quando você gera um Pix pela tela; molde de cartão/boleto nunca é aceito.
+Testes: `node scripts/test-pix-learn.mjs` (10) · `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-generate.mjs` (11) · `node scripts/test-pix-extension.mjs` (12).

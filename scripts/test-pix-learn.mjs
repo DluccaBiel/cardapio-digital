@@ -35,7 +35,7 @@ await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   if (u.pathname === '/api/graphql/') {
     const body = new URLSearchParams(r.request().postData() || '')
     const name = body.get('fb_api_req_friendly_name')
-    return r.fulfill({ contentType: 'application/json', body: (name === 'BillingCreatePixPrepayMutation' ? '' : 'for (;;);') + JSON.stringify(name === 'BillingCreatePixPrepayMutation' ? { data: { billing_create_pix: { qr_code_string: CODE, amount: 60, expiration_time: 1796400000, account_id: ACC } } } : { data: { billable_account: { id: ACC, balance: { amount: '20.00' } } } }) })
+    return r.fulfill({ contentType: 'application/json', body: (name === 'BillingCreatePixPrepayMutation' ? '' : 'for (;;);') + JSON.stringify(name === 'BillingCreatePixPrepayMutation' ? { data: { billing_create_pix: { qr_code_string: CODE, amount: 60, expiration_time: 1796400000, account_id: ACC } } } : { data: { billable_account: { id: ACC, balance: { amount: '20.00' } }, page: { ads_manager_access_token: 'EAABsbCS1iHgBTIsBv2uQRZBC3iUUYZAwnNcSkuJ', name: 'Gabriel Dlucca Oliveira' }, viewer: { logout_hash: 'Afmm1B2KolDxO3EgaZI', cuid: 'AYjo4VM56K7bpwfcUNC8D' }, step: { billing_token: 'AfuzKkfIsezKOYVVlXXMZMYfBHwU', __typename: 'XFBBilling3PPIXNativePaymentStep' } } }) })
   }
   return r.fulfill({ contentType: 'text/html; charset=utf-8', body: page })
 })
@@ -79,7 +79,8 @@ try {
   log(/doc_id":"1234567890"/.test(rep), 'relatório guarda o identificador do pedido')
   log(/clicou "Adicionar fundos"/.test(rep) && /digitou \{VALOR\}/.test(rep) && /clicou "Pix"/.test(rep) && /janela "Adicionar fundos"/.test(rep), 'relatório mostra os cliques e a janela')
   log(/achei o código, a conta e o valor/.test(rep), 'relatório confirma o Pix na tela')
-  log(!/SEGREDO|1117845110874869|000201|dono@empresa|60,00|60\.00|794676664421311/.test(rep), 'relatório sem token, conta, código, e-mail ou valor')
+  log(!/SEGREDO|1117845110874869|000201|dono@empresa|60,00|60\.00|794676664421311|EAAB|Afmm|AYjo|Afuz|Gabriel/.test(rep), 'relatório sem token, conta, código, e-mail, valor ou nome')
+  log(/XFBBilling3PPIXNativePaymentStep/.test(rep), 'relatório mostra o tipo da tela do Pix')
   fs.writeFileSync(path.join(os.tmpdir(), 'relatorio-pix-exemplo.txt'), rep)
   log(errors.length === 0, `sem erros na página ${errors.slice(0, 2).join(' | ')}`)
 } catch (e) {

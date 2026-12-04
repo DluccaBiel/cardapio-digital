@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.4.0",
-  "description": "Botão flutuante no Gerenciador de Anúncios: aprende como você gera o Pix (relatório para baixar), repete os passos até o clique final e guarda o Pix no Undercut para conferência.",
+  "version": "0.5.0",
+  "description": "Botão PIX no Gerenciador de Anúncios: gera o Pix de cada cliente da fila do Undercut pelo próprio pedido da Meta (só PIX), confere conta e valor e guarda para o seu OK.",
   "permissions": [
     "storage",
     "activeTab",
@@ -12,7 +12,8 @@
     "https://undercuthub.vercel.app/*",
     "https://adsmanager.facebook.com/*",
     "https://business.facebook.com/*",
-    "https://www.facebook.com/*"
+    "https://www.facebook.com/*",
+    "https://*.ebanx.com/*"
   ],
   "action": {
     "default_title": "Undercut · Abastecimento PIX",
@@ -56,6 +57,15 @@
         "report.js",
         "engine.js",
         "float.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.ebanx.com/*"
+      ],
+      "js": [
+        "ebanx.js"
       ],
       "run_at": "document_idle"
     }

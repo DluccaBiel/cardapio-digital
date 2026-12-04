@@ -21,7 +21,7 @@
     .fab{width:52px;height:52px;border-radius:50%;border:0;background:#d7141f;color:#fff;font-weight:800;font-size:15px;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.35);position:relative}
     .fab i{position:absolute;top:4px;right:4px;width:11px;height:11px;border-radius:50%;background:#34d399;display:none}
     .rec .fab i{display:block;background:#ff3b47;animation:b 1s infinite}@keyframes b{50%{opacity:.25}}
-    .box{position:absolute;right:0;bottom:62px;width:300px;background:#0b0b0c;color:#ece9e3;border:1px solid #2a2a2e;border-radius:10px;padding:12px;display:none}
+    .box{position:absolute;right:0;bottom:62px;width:320px;max-height:78vh;overflow:auto;background:#0b0b0c;color:#ece9e3;border:1px solid #2a2a2e;border-radius:10px;padding:12px;display:none}
     .open .box{display:block}h3{margin:0 0 8px;font-weight:700}p{margin:6px 0;color:#aaa}
     input{width:100%;height:32px;border:1px solid #2a2a2e;border-radius:5px;background:#111113;color:#fff;padding:0 8px;margin:4px 0}
     button.b{width:100%;margin-top:6px;border:0;border-radius:5px;padding:9px;background:#d7141f;color:#fff;font-weight:600;cursor:pointer}
@@ -31,11 +31,13 @@
       <div id="idle"><input id="amt" inputmode="decimal" placeholder="Valor que vou gerar (ex.: 60,00)"><button class="b" id="start">Aprender: gravar como gero o Pix</button></div>
       <div id="on"><p>Gravando. Gere o Pix normalmente até aparecer o código. Depois clique em Terminar.</p><button class="b" id="stop">Terminar e montar relatório</button></div>
       <div id="done"><button class="b" id="copy">Copiar relatório</button><button class="b g" id="down">Baixar relatório (.txt)</button><button class="b g" id="again">Aprender de novo</button></div>
+      <h3 style="margin-top:12px">Fila do Undercut</h3><div id="queue"><p>Carregando…</p></div>
+      <button class="b" id="all" hidden>Gerar Pix de todos</button>
       <button class="b g" id="grab">Guardar o Pix desta tela no Undercut</button>
       <p id="msg"></p></div><button class="fab" title="Undercut · PIX">PIX<i></i></button></div>`
   const $ = (id) => root.getElementById(id)
   const wrap = root.querySelector('.wrap')
-  root.querySelector('.fab').addEventListener('click', () => { wrap.classList.toggle('open'); paint() })
+  root.querySelector('.fab').addEventListener('click', () => { wrap.classList.toggle('open'); paint(); if (wrap.classList.contains('open')) loadQueue() })
   const say = (t) => { $('msg').textContent = t || '' }
 
   async function paint() {
@@ -93,9 +95,91 @@
     say(res.message)
   })
 
+  // ---------- gerar pelo pedido da Meta (só PIX) ----------
+  // Molde visto no relatório de 04/12/2026. Ao gerar um Pix pela tela, a extensão reaprende sozinha.
+  const DEFAULT_TEMPLATE = { docId: '28901527459549962', name: 'BillingThirdPartyAddFundsStateInitMutation', fmt: 2, vars: { input: {
+    actor_id: '{ATOR}', billable_account_payment_legacy_account_id: '{CONTA}', client_mutation_id: '{N}', credential_id: 'platformized_ebanx_pix_BR',
+    draft_auto_reload_info: null, intent: 'SB_FUNDING', lpm_additional_data: {}, network_id: 'platformized_ebanx_pix_BR', payment_amount: { amount: '{VALOR}', currency: 'BRL' },
+    payment_credential_provider: 'ebanx_direct', payment_credential_type: 'ALTPAY', platform_trust_token: null, save_lpm_for_recurring: false,
+    upl_logging_data: { billing_notification_id: '', context: 'billingthirdparty', credential_id: 'platformized_ebanx_pix_BR', credential_type: 'ALT_PAY', entry_point: 'BILLING_HUB',
+      external_flow_id: '{UPL}', target_name: 'BillingThirdPartyAddFundsStateInitMutation', user_session_id: '{UPL}', wizard_config_name: 'THIRD_PARTY_ADD_FUNDS_SUB_CONFIG',
+      wizard_name: 'ADD_FUNDS_EP', wizard_screen_name: 'add_funds_landing_state_display', wizard_session_id: '{UPL_WIZ}' } } } }
+  const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  const crcOk = (c) => { const m = /6304([0-9A-F]{4})$/i.exec(c); if (!m) return false; let x = 0xffff; for (const ch of c.slice(0, -4)) { x ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) x = x & 0x8000 ? ((x << 1) ^ 0x1021) & 0xffff : (x << 1) & 0xffff } return x.toString(16).toUpperCase().padStart(4, '0') === m[1].toUpperCase() }
+  let queue = []
+  let running = false
+  function ask(item) {
+    const id = Math.random().toString(36).slice(2)
+    return new Promise(async (ok) => {
+      const { pixTemplate } = await chrome.storage.local.get('pixTemplate')
+      const done = (e) => { if (e.source === window && e.data?.source === 'uc-pix-result' && e.data.id === id) { window.removeEventListener('message', done); ok(e.data) } }
+      window.addEventListener('message', done)
+      setTimeout(() => { window.removeEventListener('message', done); ok({ ok: false, error: 'A Meta demorou demais.' }) }, 45_000)
+      window.postMessage({ source: 'uc-pix-run', id, account: item.account_id, amount: item.amount, template: pixTemplate || DEFAULT_TEMPLATE }, location.origin)
+    })
+  }
+  /** Gera o Pix de um pedido, confere e guarda no Undercut. Nunca troca de meio de pagamento. */
+  async function generateOne(item) {
+    const r = await ask(item)
+    if (!r.ok) return `${item.client_name}: ${r.error}`
+    if (r.payer && r.payer !== String(item.account_id)) return `${item.client_name}: a Meta devolveu outra conta. Nada foi guardado.`
+    if (r.cents != null && Math.round(item.amount * 100) !== r.cents) return `${item.client_name}: a Meta devolveu outro valor. Nada foi guardado.`
+    if (r.code) {
+      if (!r.code.startsWith('000201') || !crcOk(r.code)) return `${item.client_name}: código Pix inválido. Nada foi guardado.`
+      const res = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: String(item.account_id), amount: item.amount, code: r.code, expires_at: r.expires } })
+      return res.ok ? `${item.client_name}: Pix de ${brl(item.amount)} guardado ✓` : `${item.client_name}: ${res.message}`
+    }
+    if (r.link) {
+      const res = await chrome.runtime.sendMessage({ type: 'openPix', url: r.link, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name })
+      return res.ok ? `${item.client_name}: a Meta abriu outra tela. Vou ler o código lá…` : `${item.client_name}: ${res.message}`
+    }
+    return `${item.client_name}: a Meta não devolveu código nem tela do Pix.`
+  }
+  async function loadQueue() {
+    const r = await chrome.runtime.sendMessage({ type: 'queue' })
+    const box = $('queue')
+    box.replaceChildren()
+    if (!r.ok) { const p = document.createElement('p'); p.textContent = r.message; box.append(p); $('all').hidden = true; return }
+    queue = r.items
+    if (!queue.length) { const p = document.createElement('p'); p.textContent = 'Nenhum pedido esperando Pix.'; box.append(p) }
+    for (const it of queue) {
+      const row = document.createElement('div')
+      row.style.cssText = 'border:1px solid #222225;border-radius:6px;padding:7px;margin:5px 0'
+      const t = document.createElement('div'); t.textContent = `${it.client_name} · ${brl(it.amount)}`; t.style.fontWeight = '600'
+      const s = document.createElement('p'); s.textContent = `Conta ${it.account_id}`; s.style.margin = '2px 0'
+      const b = document.createElement('button'); b.className = 'b'; b.textContent = 'Gerar Pix'
+      b.addEventListener('click', async () => { if (running) return; running = true; b.disabled = true; say('Gerando…'); say(await generateOne(it)); running = false; loadQueue() })
+      row.append(t, s, b)
+      box.append(row)
+    }
+    $('all').hidden = queue.length < 2
+    $('all').textContent = `Gerar Pix de todos (${queue.length}) · ${brl(queue.reduce((x, i) => x + i.amount, 0))}`
+  }
+  $('all').addEventListener('click', async () => {
+    if (running) return
+    running = true
+    $('all').disabled = true
+    const lines = []
+    for (const it of [...queue]) {
+      say(`${lines.join('\n')}\nGerando ${it.client_name}…`)
+      lines.push(await generateOne(it))
+      await new Promise((ok) => setTimeout(ok, 2500)) // ritmo de pessoa: não martela a Meta
+    }
+    say(`${lines.join('\n')}\nConfira e dê o OK no Undercut.`)
+    $('all').disabled = false
+    running = false
+    loadQueue()
+  })
+
   // ---------- gravação ----------
   window.addEventListener('message', async (e) => {
     if (e.source !== window || e.data?.source !== 'uc-pix-hook') return
+    if (e.data.template) {
+      const t = e.data.template
+      const cred = JSON.stringify([t.vars?.input?.credential_id, t.vars?.input?.network_id])
+      if (/^\d{5,25}$/.test(t.docId) && /pix/i.test(cred) && !/card|cart|boleto|credit/i.test(cred)) await chrome.storage.local.set({ pixTemplate: t })
+      return
+    }
     const s = await get()
     if (!s?.on) return
     s.net = [...s.net, e.data.entry].slice(-80)
