@@ -53,7 +53,7 @@ $('cap').addEventListener('click', async () => {
   } catch (e) { say(e.message) } finally { $('cap').disabled = false }
 })
 const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
-const allow = () => chrome.permissions.request({ origins: ['https://*.facebook.com/*'] })
+const allow = async () => true // permissão do Facebook já vem na instalação (botão flutuante)
 async function status() {
   const { recipe, learn, run, lastMessage } = await chrome.storage.local.get(['recipe', 'learn', 'run', 'lastMessage'])
   $('recipe').textContent = learn ? 'Ensinando agora…' : recipe ? `Já aprendi ${recipe.steps.length} passos.` : 'Ainda não aprendi.'

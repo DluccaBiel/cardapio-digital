@@ -1,15 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.3.0",
-  "description": "Aprende como você gera o Pix na Meta, repete os passos até o clique final (que é seu) e guarda no Undercut para conferência.",
+  "version": "0.4.0",
+  "description": "Botão flutuante no Gerenciador de Anúncios: aprende como você gera o Pix (relatório para baixar), repete os passos até o clique final e guarda o Pix no Undercut para conferência.",
   "permissions": [
     "storage",
     "activeTab",
     "scripting"
   ],
   "host_permissions": [
-    "https://undercuthub.vercel.app/*"
+    "https://undercuthub.vercel.app/*",
+    "https://adsmanager.facebook.com/*",
+    "https://business.facebook.com/*",
+    "https://www.facebook.com/*"
   ],
   "action": {
     "default_title": "Undercut · Abastecimento PIX",
@@ -25,10 +28,36 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "optional_host_permissions": [
-    "https://*.facebook.com/*"
-  ],
   "background": {
     "service_worker": "background.js"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://adsmanager.facebook.com/*",
+        "https://business.facebook.com/*",
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "hook.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://adsmanager.facebook.com/*",
+        "https://business.facebook.com/*",
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "reader.js",
+        "report.js",
+        "engine.js",
+        "float.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

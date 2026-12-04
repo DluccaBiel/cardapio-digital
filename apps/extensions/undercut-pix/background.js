@@ -1,7 +1,7 @@
 // Reinjeta o leitor quando a página da Meta troca durante Ensinar/Gerar, só na aba escolhida. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
-const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['reader.js', 'engine.js'] }).catch(() => undefined)
+const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['reader.js', 'report.js', 'engine.js'] }).catch(() => undefined)
 
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !META.test(tab.url || '')) return
