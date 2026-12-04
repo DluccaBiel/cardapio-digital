@@ -15,7 +15,7 @@ document.getElementById('add').onclick = () => {
   d.innerHTML = '<input id="v" aria-label="Valor" type="text"><div role="radio" id="c" tabindex="0">Cartão ••1234</div>${o.noPix ? '' : '<div role="radio" id="p" tabindex="0">Pix</div>'}<button id="n">${o.next || 'Avançar'}</button>'
   document.getElementById('app').append(d)
   document.getElementById('c').onclick = () => window.card++
-  document.getElementById('n').onclick = () => { window.generated++; const r = document.createElement('div'); r.innerHTML = '<p>Conta Teste</p><p>${o.wrongAcc ? '999999999999999' : "' + acc + '"}</p><p>R$ ' + ${o.wrongAmt ? "'77,00'" : "document.getElementById('v').value"} + '</p><textarea>${CODE}</textarea>'; document.getElementById('app').append(r) }
+  document.getElementById('n').onclick = () => { window.generated++; const r = document.createElement('div'); r.innerHTML = '<p>Conta Teste</p><p>${o.noAcc ? '' : o.wrongAcc ? '999999999999999' : "' + acc + '"}</p><p>R$ ' + ${o.wrongAmt ? "'77,00'" : "document.getElementById('v').value"} + '</p><textarea>${CODE}</textarea>'; document.getElementById('app').append(r) }
 }
 </script>`
 const browser = await chromium.launch()
@@ -63,6 +63,7 @@ log(await p.evaluate(() => window.captured.length === 1 && window.generated === 
 for (const [name, acc, opts, msg, click] of [
   ['página de outra conta', A, {}, /não é da conta/, false],
   ['Pix de outra conta', B, { wrongAcc: true }, /diferente do endereço/, true],
+  ['Pix sem número da conta na tela', B, { noAcc: true }, /Não achei o valor e o número/, true],
   ['Pix de outro valor', B, { wrongAmt: true }, /não é o pedido/, true],
 ]) {
   p = await mk(acc, opts, run())
