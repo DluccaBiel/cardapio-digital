@@ -158,7 +158,7 @@ try {
 
   await page.goto(`${HUB}/a/${WS}/visao-geral`)
   await page.locator('.uc-lamp').first().waitFor({ timeout: 60000 })
-  log((await page.getByRole('button', { name: '30 dias' }).getAttribute('class')).length > 0 && /30 dias|\d\d\/\d\d\/\d{4} a/i.test(await page.locator('main').innerText()), 'Visão geral abre com período')
+  log(/D7141F/.test(await page.getByRole('button', { name: '30 dias', exact: true }).first().getAttribute('class')), 'Visão geral abre em 30 dias')
   log((await page.locator('.uc-lamp-blink').first().evaluate((e) => getComputedStyle(e).animationName).catch(() => '')) === 'uc-lamp-blink', 'luz vermelha pisca')
   if (OUT) await page.screenshot({ path: `${OUT}/visao.png` })
   log(errors.length === 0, `sem erros de JavaScript ${errors.slice(0, 2).join(' | ')}`)

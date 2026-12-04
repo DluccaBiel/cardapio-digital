@@ -198,6 +198,13 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - **Painel** `/painel/{id.hmac}` (`lib/client-panel/`): público, cancelável, cache 10 min, próximos passos por regras. Trocar `META_TOKEN_KEY` invalida os links.
 - Teste local: `node scripts/e2e-acessos.mjs` (39/39). Migration `20261202120000_accesses_and_panels.sql`.
 
+## 💸 Abastecimento PIX (03/12/2026 — dinheiro real)
+
+- Menu no lugar do SDR (`SDR_ENABLED=false` em `lib/features.ts`; dados e robô ficam). Só dono/coordenador, nunca em workspace de acesso. Escrita só por service role.
+- Fluxo: pedido (`aguardando_pix`) → Pix gerado na Meta e capturado (`recebido`) → **OK do usuário** → `agendado` → envio no grupo de `report_targets` (Evolution, ≥ 20 s). Conta, cliente e grupo são congelados e conferidos de novo (`lib/pix/rules.ts` `blockReason`). Falha **nunca** reenvia sozinha.
+- O Pix da Meta costuma não trazer valor nem conta no código: o vínculo vem do número da conta lido na tela. Extensão `apps/extensions/undercut-pix` só lê (não gera/paga); API `/api/v1/pix/{queue,capture}`.
+- Testes: `tests/pix.test.ts`, `node scripts/e2e-pix.mjs` (27/27, WhatsApp falso). Teste real só no grupo "Eu" (QR falso). Migration `20261203190000_pix_topups.sql`.
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.
