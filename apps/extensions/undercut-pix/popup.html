@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Abastecimento PIX</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;width:350px;background:#0b0b0c;color:#ece9e3;font:13px/1.45 system-ui,sans-serif;padding:14px}
+h1{font-size:15px;margin:0 0 10px}input{width:100%;height:34px;margin:0 0 8px;border:1px solid #2a2a2e;border-radius:5px;background:#111113;color:#ece9e3;padding:0 10px}
+button{cursor:pointer;border:0;border-radius:5px;padding:9px 12px;font-weight:600;width:100%;background:#d7141f;color:#fff}button.g{background:none;color:#8e8a86;font-weight:400}
+button:disabled{opacity:.5}ul{list-style:none;margin:8px 0;padding:0}li{border:1px solid #222225;border-radius:5px;padding:8px;margin-bottom:5px}small{color:#8e8a86;display:block}a{color:#ff8a90}#msg{margin:10px 0 0;white-space:pre-line}[hidden]{display:none!important}
+</style></head><body>
+<h1>Abastecimento PIX</h1>
+<form id="login" hidden><input id="email" type="email" placeholder="E-mail do Undercut" required><input id="pass" type="password" placeholder="Senha" required><input id="wsp" placeholder="Workspace (se pedir)" hidden><button>Entrar</button></form>
+<section id="app" hidden><button id="cap">Guardar o Pix desta tela</button><small style="margin-top:6px">Abra o Pix na Meta antes de clicar.</small><div style="margin-top:10px;display:flex;gap:6px"><input id="amt" inputmode="decimal" placeholder="Valor que vou gerar" style="margin:0"><button id="learn" style="width:auto;white-space:nowrap">Ensinar</button></div><small id="recipe"></small><button class="g" id="halt" hidden>Parar</button><ul id="list"></ul><button class="g" id="out">Sair</button></section>
+<p id="msg" role="status"></p><script src="reader.js"></script><script src="popup.js"></script></body></html>

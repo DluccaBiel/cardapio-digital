@@ -1,4 +1,5 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { SDR_ENABLED } from '../../../../../lib/features'
 import { getWorkspaceBySlug } from '../../../../../lib/db/workspaces'
 import { googleAppConfig } from '../../../../../lib/google/calendar'
 import { ensureSdrDefaults, STAGE_LABEL, STAGES } from '../../../../../lib/sdr/core'
@@ -9,6 +10,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Undercut — SDR WhatsApp' }
 
 export default async function SdrWhatsappPage({ params, searchParams }: { params: { ws: string }; searchParams: { tab?: string; google?: string; lead?: string } }) {
+  if (!SDR_ENABLED) redirect(`/a/${params.ws}/abastecimento-pix`)
   const workspace = await getWorkspaceBySlug(params.ws)
   if (!workspace) notFound()
   const db = createServerClient()

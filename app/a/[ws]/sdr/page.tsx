@@ -1,5 +1,6 @@
 import Link from 'next/link'
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
+import { SDR_ENABLED } from '../../../../lib/features'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { listProspectClients } from '../../../../lib/db/prospects'
 import { icpFromClient, icpFromLead } from '../../../../lib/sdr/score'
@@ -10,6 +11,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Undercut — SDR' }
 
 export default async function SdrPage({ params }: { params: { ws: string } }) {
+  if (!SDR_ENABLED) redirect(`/a/${params.ws}/abastecimento-pix`)
   const workspace = await getWorkspaceBySlug(params.ws)
   if (!workspace) notFound()
 

@@ -2,8 +2,9 @@ import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { audit } from '@/lib/audit'
 import { err, ok, preflight, readJson } from '@/lib/api/http'
-import { detectExtensionSlug, LOGIN_EXTENSION_SLUGS, PLATFORM_LABEL, PLATFORM_OF, SDR_EXTENSION_SLUG } from '@/lib/api/extensions'
-import { generateApiKey, IFOOD_EXTENSION_SCOPES, SDR_EXTENSION_SCOPES } from '@/lib/api/keys'
+import { detectExtensionSlug, LOGIN_EXTENSION_SLUGS, PLATFORM_LABEL, PIX_EXTENSION_SLUG, PLATFORM_OF, SDR_EXTENSION_SLUG, type ExtensionSlug } from '@/lib/api/extensions'
+import { generateApiKey, IFOOD_EXTENSION_SCOPES, PIX_EXTENSION_SCOPES, SDR_EXTENSION_SCOPES } from '@/lib/api/keys'
+import { managedAccess } from '@/lib/access'
 import { createAdminClient } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -48,8 +49,9 @@ export async function POST(req: Request) {
   if (!parsed.success) return err(req, 'validation_failed', 'Informe e-mail e senha válidos.')
   const { email, password, workspace_slug, device_id, device_label } = parsed.data
   const isSdr = parsed.data.extension === SDR_EXTENSION_SLUG
-  const slug = isSdr ? SDR_EXTENSION_SLUG : detectExtensionSlug(req, parsed.data.extension)
-  const platform = isSdr ? null : PLATFORM_OF[slug as Exclude<typeof slug, typeof SDR_EXTENSION_SLUG>]
+  const isPix = parsed.data.extension === PIX_EXTENSION_SLUG
+  const slug = isSdr ? SDR_EXTENSION_SLUG : isPix ? PIX_EXTENSION_SLUG : detectExtensionSlug(req, parsed.data.extension)
+  const platform = isSdr || isPix ? null : PLATFORM_OF[slug as ExtensionSlug]
 
   const auth = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -75,13 +77,18 @@ export async function POST(req: Request) {
     return ok(req, { needs_workspace: true, workspaces: allowed.map((m) => ({ slug: m.ws.slug, name: m.ws.name })) })
   }
 
+  // Pix mexe com dinheiro: só dono/coordenador, e nunca em workspace de acesso.
+  if (isPix && (!['owner', 'coordenador'].includes(chosen.role) || (await managedAccess(chosen.ws.id)))) {
+    return err(req, 'forbidden_scope', 'Somente dono ou coordenador usa a extensão do Abastecimento PIX.')
+  }
+
   const { data: ext } = await admin.from('extensions').select('id').eq('slug', slug).maybeSingle()
   if (!ext) {
     return err(req, 'internal', slug === 'undercut-cardapioweb' ? 'Extensão Cardápio Web ainda não registrada no servidor (migration 0006 pendente).' : slug === 'undercut-anotaai' ? 'Extensão Anota AI ainda não registrada no servidor (migration 0008 pendente).' : 'Extensão não registrada no servidor.')
   }
 
   const device = device_id.slice(0, 8)
-  const label = platform ? PLATFORM_LABEL[platform] : 'SDR WhatsApp'
+  const label = platform ? PLATFORM_LABEL[platform] : isPix ? 'Abastecimento PIX' : 'SDR WhatsApp'
   const name = `Extensão ${label} · ${email} · ${(device_label || 'Chrome').slice(0, 30)} · ${device}`
   // Mesmo dispositivo (device_id é por extensão instalada) fazendo login de novo:
   // revoga a chave anterior dele — inclusive a antiga, criada como iFood antes da 0006.
@@ -101,7 +108,7 @@ export async function POST(req: Request) {
       name,
       key_hash: hash,
       key_prefix: prefix,
-      scopes: isSdr ? SDR_EXTENSION_SCOPES : IFOOD_EXTENSION_SCOPES,
+      scopes: isSdr ? SDR_EXTENSION_SCOPES : isPix ? PIX_EXTENSION_SCOPES : IFOOD_EXTENSION_SCOPES,
       expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString(),
       created_by: userId,
     })

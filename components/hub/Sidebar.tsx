@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { brand } from '@undercut/brand'
-import { DISPAROS_ENABLED } from '@/lib/features'
+import { DISPAROS_ENABLED, SDR_ENABLED } from '@/lib/features'
 import {
   CalendarDays,
   ChevronLeft,
@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Megaphone,
   Puzzle,
+  QrCode,
   Send,
   Settings2,
   Target,
@@ -26,7 +27,8 @@ const items = [
   { key: 'contas', label: 'Contas de anúncio', icon: Megaphone },
   { key: 'relatorios', label: 'Relatórios', icon: FileText },
   { key: 'clientes-prospecao', label: 'Prospecção', icon: Target },
-  { key: 'sdr', label: 'SDR', icon: UserCheck },
+  { key: 'abastecimento-pix', label: 'Abastecimento PIX', icon: QrCode },
+  ...(SDR_ENABLED ? [{ key: 'sdr', label: 'SDR', icon: UserCheck }] : []),
   ...(DISPAROS_ENABLED ? [{ key: 'disparos', label: 'Disparos', icon: Send }] : []),
   { key: 'extensoes', label: 'Extensões', icon: Puzzle },
 ]
@@ -146,7 +148,7 @@ export function Sidebar({
       <nav className="no-scrollbar flex-1 space-y-1 overflow-y-auto px-3 py-1" aria-label="Navegação principal">
         {role === 'colaborador'
           ? items.filter((item) => item.key === 'extensoes').map((item) => renderNavItem(item, items.indexOf(item), compact, pathname, basePath, onNavigate))
-          : items.filter((item) => !sections || sections.includes(item.key)).map((item, index) => renderNavItem(item, index, compact, pathname, basePath, onNavigate))}
+          : items.filter((item) => (!sections || sections.includes(item.key)) && (item.key !== 'abastecimento-pix' || role === 'owner' || role === 'coordenador')).map((item, index) => renderNavItem(item, index, compact, pathname, basePath, onNavigate))}
 
         {canAdmin && (
           <>

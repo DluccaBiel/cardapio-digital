@@ -13,6 +13,8 @@ export const API_SCOPES = [
   'sdr:escrever',
   'relatorios:ler',
   'relatorios:escrever',
+  'pix:ler',
+  'pix:escrever',
 ] as const
 export type ApiScope = (typeof API_SCOPES)[number]
 
@@ -24,6 +26,9 @@ export const IFOOD_EXTENSION_SCOPES: ApiScope[] = ['clientes:ler', 'catalogo:ler
 
 /** Extensão "Undercut · SDR WhatsApp": só o SDR (leads, funil, notas, fila de envio). */
 export const SDR_EXTENSION_SCOPES: ApiScope[] = ['sdr:ler', 'sdr:escrever']
+
+/** Extensão "Undercut · Abastecimento PIX": lê a fila e entrega o Pix para conferência (nunca envia). */
+export const PIX_EXTENSION_SCOPES: ApiScope[] = ['pix:ler', 'pix:escrever']
 
 /** Chave que o robô local cria a cada boot: SDR + relatórios (PNG e disparo automático nos grupos). */
 export const WORKER_SCOPES: ApiScope[] = ['sdr:ler', 'sdr:escrever', 'relatorios:ler', 'relatorios:escrever']
