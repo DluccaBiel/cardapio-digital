@@ -29,7 +29,7 @@ document.getElementById('add').onclick = async () => {
 </script>`
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ucpix-'))
 const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'ucpix-dl-'))
-const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, acceptDownloads: true, downloadsPath: downloads, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`] })
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, acceptDownloads: true, downloadsPath: downloads, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--host-resolver-rules=MAP * ~NOTFOUND'] /* nunca a internet real: só as telas falsas abaixo */ })
 await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   const u = new URL(r.request().url())
   if (u.pathname === '/api/graphql/') {

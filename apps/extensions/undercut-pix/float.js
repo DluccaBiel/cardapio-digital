@@ -31,6 +31,7 @@
       <div id="idle"><input id="amt" inputmode="decimal" placeholder="Valor que vou gerar (ex.: 60,00)"><button class="b" id="start">Aprender: gravar como gero o Pix</button></div>
       <div id="on"><p>Gravando. Gere o Pix normalmente até aparecer o código. Depois clique em Terminar.</p><button class="b" id="stop">Terminar e montar relatório</button></div>
       <div id="done"><button class="b" id="copy">Copiar relatório</button><button class="b g" id="down">Baixar relatório (.txt)</button><button class="b g" id="again">Aprender de novo</button></div>
+      <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0"><input type="checkbox" id="auto" style="width:auto;height:auto;margin:0"> Coletar o Pix sozinho (a cada minuto)</label><p id="last" style="font-size:11px"></p>
       <h3 style="margin-top:12px">Fila do Undercut</h3><div id="queue"><p>Carregando…</p></div>
       <button class="b" id="all" hidden>Gerar Pix de todos</button>
       <button class="b g" id="grab">Guardar o Pix desta tela no Undercut</button>
@@ -155,6 +156,29 @@
     $('all').hidden = queue.length < 2
     $('all').textContent = `Gerar Pix de todos (${queue.length}) · ${brl(queue.reduce((x, i) => x + i.amount, 0))}`
   }
+  // Coleta automática (o background manda a fila; aqui só dá para gerar quando a sessão da página já carregou).
+  chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+    if (msg.type !== 'autoGenerate') return
+    ;(async () => {
+      if (running) return { retry: true }
+      const probe = await ask({ account_id: '0', amount: 0, client_name: '' }).catch(() => null)
+      if (probe && /sessão/.test(probe.error || '')) return { retry: true }
+      running = true
+      const lines = []
+      try {
+        for (const it of msg.items) { lines.push(await generateOne(it)); await new Promise((ok) => setTimeout(ok, 2500)) }
+      } finally { running = false }
+      say(`Coleta automática:\n${lines.join('\n')}`)
+      return { lines }
+    })().then(reply)
+    return true
+  })
+  $('auto').addEventListener('change', async (e) => { await chrome.storage.local.set({ auto: e.target.checked }); say(e.target.checked ? 'Coleta automática ligada.' : 'Coleta automática desligada.') })
+  chrome.storage.local.get(['auto', 'autoLast']).then(({ auto = true, autoLast }) => {
+    $('auto').checked = auto
+    if (autoLast) $('last').textContent = `Última coleta ${new Date(autoLast.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${autoLast.lines.join(' · ')}`
+  })
+
   $('all').addEventListener('click', async () => {
     if (running) return
     running = true

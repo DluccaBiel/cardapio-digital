@@ -12,3 +12,7 @@ Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pag
 ## Gerar pelo botão PIX (v0.5.0)
 No Gerenciador, o botão **PIX** mostra a fila do Undercut. **Gerar Pix** (um) ou **Gerar Pix de todos**: a extensão repete o pedido da própria Meta que cria o Pix (`BillingThirdPartyAddFundsStateInitMutation`), sempre com `platformized_ebanx_pix_BR`, usando a sessão da aba (que nunca sai da página). Confere conta (`payer_id`), valor em centavos e o código antes de guardar. Se a Meta mandar para a tela da EBANX, abre a tela, lê o código e guarda para a conta que abriu a aba. Molde reaprendido sozinho quando você gera um Pix pela tela; molde de cartão/boleto nunca é aceito.
 Testes: `node scripts/test-pix-learn.mjs` (10) · `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-generate.mjs` (11) · `node scripts/test-pix-extension.mjs` (12).
+
+## Coleta automática (v0.6.0)
+Ligada por padrão (caixa no botão PIX). A cada minuto o background lê a fila; se há pedido esperando, usa uma aba do Gerenciador (abre em segundo plano e fecha depois, se precisar) e gera sozinho. Cada pedido é tentado no máximo 1 vez a cada 15 min. Precisa estar logado no Facebook e na extensão. O envio aos grupos continua só com o OK no Undercut.
+Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-auto.mjs` (7). Os testes de Chrome bloqueiam a internet real (`--host-resolver-rules`).

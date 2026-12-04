@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.5.0",
-  "description": "Botão PIX no Gerenciador de Anúncios: gera o Pix de cada cliente da fila do Undercut pelo próprio pedido da Meta (só PIX), confere conta e valor e guarda para o seu OK.",
+  "version": "0.6.0",
+  "description": "Coleta sozinha o Pix de cada cliente que espera no Undercut (pedido da própria Meta, só PIX), confere conta e valor e guarda para o seu OK.",
   "permissions": [
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "https://undercuthub.vercel.app/*",

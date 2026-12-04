@@ -23,7 +23,7 @@ const page = `<!doctype html><title>Gerenciador</title><p>Cobrança</p><script>
 fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', lsd: 'SEGREDO-LSD', __user: '61550000000000', __a: '1', doc_id: '111', fb_api_req_friendly_name: 'BillingHubLoad', variables: '{}' }) })
 </script>`
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ucpix-'))
-const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`] })
+const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--host-resolver-rules=MAP * ~NOTFOUND'] /* nunca a internet real: só as telas falsas abaixo */ })
 await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
   if (r.request().headers()['x-api-key'] !== 'ck_live_teste') return r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"message":"sem chave"}}' })
   if (r.request().url().endsWith('/queue')) return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: queue }) })

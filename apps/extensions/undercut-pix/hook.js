@@ -148,6 +148,7 @@
   // ---------- gerar (só quando você clica) ----------
   let n = 1
   async function generate({ account, amount, template }) {
+    if (!session.fb_dtsg || !session.__user) return { ok: false, error: 'A página ainda não carregou a sessão. Espere uns segundos ou abra Cobrança e pagamentos.' }
     if (!/^\d{5,25}$/.test(String(account)) || !(amount >= 1)) return { ok: false, error: 'Pedido inválido.' }
     if (!session.fb_dtsg || !session.__user) return { ok: false, error: 'A página ainda não carregou a sessão. Espere uns segundos ou abra Cobrança e pagamentos.' }
     if (!template?.docId || !template?.vars?.input) return { ok: false, error: 'Ainda não aprendi o pedido do Pix. Gere um Pix pela tela uma vez.' }

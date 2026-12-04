@@ -63,3 +63,64 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true
   }
 })
+
+// ---------- coleta automática ----------
+// A cada minuto: se há pedido esperando o Pix, usa uma aba do Gerenciador (abre uma, se não houver) e gera sozinho.
+// Cada pedido é tentado no máximo 1 vez a cada 15 min (nunca gera dois Pix seguidos para o mesmo pedido).
+const AUTO = 'uc-pix-auto'
+const ADS = 'https://adsmanager.facebook.com/adsmanager/billing_hub/accounts'
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
+chrome.runtime.onStartup.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
+
+async function badge(n, color = '#d7141f') {
+  await chrome.action.setBadgeBackgroundColor({ color })
+  await chrome.action.setBadgeText({ text: n ? String(Math.min(n, 99)) : '' })
+}
+async function tabReady(id, ms = 40_000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) return false; if (t.status === 'complete') return true; await wait(500) }
+  return false
+}
+self.ucAutoTick = async function () {
+  const { key, auto = true, autoLock = 0, tried = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'tried'])
+  if (!key) return 'sem login'
+  if (Date.now() - autoLock < 4 * 60_000) return 'já rodando'
+  let items
+  try {
+    const r = await fetch(`${HUB}/api/v1/pix/queue`, { headers: { 'X-API-Key': key } })
+    if (!r.ok) return `fila ${r.status}`
+    items = (await r.json()).data || []
+  } catch { return 'sem conexão' }
+  await badge(items.length)
+  if (!auto) return 'desligado'
+  const now = Date.now()
+  for (const id of Object.keys(tried)) if (now - tried[id] > 60 * 60_000) delete tried[id]
+  const todo = items.filter((i) => !(tried[i.id] && now - tried[i.id] < 15 * 60_000))
+  if (!todo.length) return 'nada novo'
+  await chrome.storage.local.set({ autoLock: now, tried: { ...tried, ...Object.fromEntries(todo.map((i) => [i.id, now])) } })
+  let opened = null
+  try {
+    let [tab] = await chrome.tabs.query({ url: 'https://adsmanager.facebook.com/*' })
+    if (!tab) { tab = opened = await chrome.tabs.create({ url: ADS, active: false }); await tabReady(tab.id) }
+    let res = null
+    for (let i = 0; i < 12 && !res; i++) { // espera a página carregar a sessão
+      res = await chrome.tabs.sendMessage(tab.id, { type: 'autoGenerate', items: todo }).catch(() => null)
+      if (res?.retry) res = null
+      if (!res && i === 4) { await chrome.tabs.reload(tab.id).catch(() => undefined); await tabReady(tab.id) } // página travada: recarrega uma vez
+      if (!res) await wait(2500)
+    }
+    if (!res) { // nada foi pedido à Meta: libera os pedidos para a próxima volta
+      const { tried: t = {} } = await chrome.storage.local.get('tried')
+      for (const i of todo) delete t[i.id]
+      await chrome.storage.local.set({ tried: t })
+    }
+    const lines = res?.lines || ['A aba do Gerenciador não respondeu. Faça login no Facebook.']
+    await chrome.storage.local.set({ autoLast: { at: Date.now(), lines } })
+    return lines.join('\n')
+  } finally {
+    if (opened) await wait(3000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
+    await chrome.storage.local.set({ autoLock: 0 })
+  }
+}
