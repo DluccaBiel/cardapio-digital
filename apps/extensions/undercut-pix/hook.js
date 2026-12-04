@@ -110,7 +110,15 @@
     const req = method.toUpperCase() === 'POST' && u.pathname === '/api/graphql/' ? parseBody(body) : null
     if (req && typeof req === 'object' && req.fb_dtsg) for (const [k, v] of Object.entries(req)) if (!SESSION_SKIP.test(k) && typeof v === 'string') session[k] = v
     const res = text ? parseRes(text) : null
-    if (req && PIX_MUTATION.test(String(req.fb_api_req_friendly_name || ''))) learnTemplate(req, res)
+    if (req && PIX_MUTATION.test(String(req.fb_api_req_friendly_name || ''))) {
+      learnTemplate(req, res)
+      const st = res?.data?.billing_add_funds?.paymentStep
+      if (st && typeof st.copy_code === 'string') window.postMessage({ source: 'uc-pix-hook', seen: {
+        code: st.copy_code, payer: st.payer_id != null ? String(st.payer_id) : null,
+        cents: st.amount?.amount_with_offset != null ? Number(st.amount.amount_with_offset) : null,
+        expires: Number(st.expiration_time) > 0 ? new Date(Number(st.expiration_time) * 1000).toISOString() : null,
+      } }, location.origin)
+    }
     if (!rec || NOISE.test(u.pathname)) return
     const q = {}
     for (const [k, v] of u.searchParams) q[k] = KEEP.test(k) ? v.slice(0, 80) : SECRET_KEY.test(k) ? '[oculto]' : scalar(v)

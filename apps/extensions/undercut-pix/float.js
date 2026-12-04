@@ -90,6 +90,10 @@
   })
   $('again').addEventListener('click', async () => { await chrome.storage.local.remove('study'); paint(); say('') })
   $('grab').addEventListener('click', async () => {
+    if (lastSeen) {
+      const res = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: lastSeen.payer, amount: lastSeen.cents / 100, code: lastSeen.code, expires_at: lastSeen.expires } })
+      return say(res.message)
+    }
     const r = typeof readPix === 'function' ? readPix() : { none: true }
     if (r.none) return say('Não achei um código Pix nesta tela.')
     if (r.error) return say(r.error)
@@ -200,9 +204,24 @@
     loadQueue()
   })
 
+  // ---------- Pix gerado por você pela tela ----------
+  // A Meta não escreve o código na tela (só no botão "Copiar código"): pegamos da resposta dela.
+  let lastSeen = null
+  async function onSeen(s) {
+    if (!s.code || !s.code.startsWith('000201') || !crcOk(s.code) || !s.payer || s.cents == null) return
+    lastSeen = s
+    const r = await chrome.runtime.sendMessage({ type: 'queue' })
+    const item = r.ok ? r.items.find((i) => String(i.account_id) === s.payer && Math.round(i.amount * 100) === s.cents) : null
+    if (!item) return say(`Pix de ${brl(s.cents / 100)} visto. Não há pedido igual no Undercut: use "Guardar o Pix desta tela" para criar um.`)
+    const res = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: s.payer, amount: s.cents / 100, code: s.code, expires_at: s.expires } })
+    say(res.ok ? `${item.client_name}: Pix de ${brl(s.cents / 100)} guardado ✓ Confira e dê o OK no Undercut.` : `${item.client_name}: ${res.message}`)
+    loadQueue()
+  }
+
   // ---------- gravação ----------
   window.addEventListener('message', async (e) => {
     if (e.source !== window || e.data?.source !== 'uc-pix-hook') return
+    if (e.data.seen) return onSeen(e.data.seen)
     if (e.data.template) {
       const t = e.data.template
       const cred = JSON.stringify([t.vars?.input?.credential_id, t.vars?.input?.network_id])

@@ -83,6 +83,14 @@ try {
   log(!captured.some((x) => x.account_id === C) && /Cliente C: a Meta devolveu outra conta/.test(msg), 'conta trocada pela Meta é recusada')
   const store = JSON.stringify(await sw.evaluate(() => chrome.storage.local.get(null)))
   log(!/SEGREDO/.test(store), 'sessão da Meta não sai da página')
+  // Você gera pela tela (o código só vem na resposta, não aparece escrito): guarda sozinho no pedido igual.
+  const before = captured.length
+  await p.evaluate(() => fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', doc_id: '28901527459549962', fb_api_req_friendly_name: 'BillingThirdPartyAddFundsStateInitMutation', variables: JSON.stringify({ input: { actor_id: '61550000000000', billable_account_payment_legacy_account_id: '1117845110874869', client_mutation_id: '1', credential_id: 'platformized_ebanx_pix_BR', network_id: 'platformized_ebanx_pix_BR', payment_amount: { amount: '60.00', currency: 'BRL' } } }) }) }))
+  log(await until(() => captured.length === before + 1, 20000) && captured[captured.length - 1].account_id === A && captured[captured.length - 1].amount === 60 && captured[captured.length - 1].code === pix('A'), 'Pix gerado por você pela tela é guardado sozinho no pedido certo')
+  // Pix de valor que não tem pedido: não guarda sozinho.
+  await p.evaluate(() => fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', doc_id: '28901527459549962', fb_api_req_friendly_name: 'BillingThirdPartyAddFundsStateInitMutation', variables: JSON.stringify({ input: { billable_account_payment_legacy_account_id: '1117845110874869', credential_id: 'platformized_ebanx_pix_BR', network_id: 'platformized_ebanx_pix_BR', payment_amount: { amount: '99.00', currency: 'BRL' } } }) }) }))
+  await p.waitForTimeout(3000)
+  log(captured.length === before + 1, 'Pix sem pedido igual (outro valor) não é guardado sozinho')
   // reaprende quando você gera pela tela
   await p.evaluate(() => fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', doc_id: '555555555', fb_api_req_friendly_name: 'BillingThirdPartyAddFundsStateInitMutation', variables: JSON.stringify({ input: { actor_id: '61550000000000', billable_account_payment_legacy_account_id: '1117845110874869', client_mutation_id: '1', credential_id: 'platformized_ebanx_pix_BR', network_id: 'platformized_ebanx_pix_BR', payment_amount: { amount: '60', currency: 'BRL' }, upl_logging_data: { external_flow_id: 'upl_1764800000000_abc' } } }) }) }))
   log(await until(async () => (await sw.evaluate(() => chrome.storage.local.get('pixTemplate'))).pixTemplate?.docId === '555555555'), 'reaprende o pedido quando você gera pela tela')
