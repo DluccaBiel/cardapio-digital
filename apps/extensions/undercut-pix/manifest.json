@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Coleta sozinha o Pix de cada cliente que espera no Undercut (pedido da Meta ou pela tela, só PIX, EBANX ou dLocal), confere conta e valor e guarda para o seu OK.",
   "permissions": [
     "storage",
@@ -60,6 +60,15 @@
         "engine.js",
         "float.js",
         "screen.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://undercuthub.vercel.app/a/*"
+      ],
+      "js": [
+        "hub.js"
       ],
       "run_at": "document_idle"
     },
