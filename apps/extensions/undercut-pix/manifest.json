@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Aprende como você gera o Pix na Meta, repete os passos até o clique final (que é seu) e guarda no Undercut para conferência.",
   "permissions": [
     "storage",

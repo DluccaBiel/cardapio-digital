@@ -84,4 +84,8 @@ async function start(t) {
   await chrome.tabs.update(tab.id, { url, active: true })
 }
 $('halt').addEventListener('click', async () => { await chrome.storage.local.remove(['learn', 'run']); say('Parado.'); status() })
+$('rep').addEventListener('click', async () => {
+  const s = await chrome.storage.local.get(['recipe', 'learn', 'run', 'log']) // sem a chave
+  try { await navigator.clipboard.writeText(pixReport({ version: chrome.runtime.getManifest().version, ...s })); say('Relatório copiado. Cole na conversa.') } catch { say('Não consegui copiar. Tente de novo.') }
+})
 show(); status()

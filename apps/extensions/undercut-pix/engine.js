@@ -25,8 +25,16 @@
   function banner(text, tone) {
     let b = document.getElementById('uc-pix-banner')
     if (!b) { b = document.createElement('div'); b.id = 'uc-pix-banner'; b.style.cssText = 'position:fixed;z-index:2147483647;left:50%;bottom:20px;transform:translateX(-50%);max-width:92vw;padding:12px 18px;border-radius:8px;background:#0b0b0c;color:#fff;font:600 14px system-ui;border:2px solid #d7141f;pointer-events:none;white-space:pre-line'; document.documentElement.append(b) }
+    if (b.textContent !== text) get('log').then((l) => set({ log: [...(l || []).slice(-29), text] })).catch(() => undefined)
     b.textContent = text
     b.style.borderColor = tone === 'ok' ? '#34d399' : '#d7141f'
+  }
+
+  // Só para o relatório: em que página/janela o passo aconteceu e se há outro igual na tela.
+  const where = (el, step) => {
+    const dlg = el.closest('[role=dialog]')
+    const h = dlg && (dlg.getAttribute('aria-label') || dlg.querySelector('h1,h2,h3,[role=heading]')?.innerText)
+    return { page: norm(location.host + location.pathname), box: h ? norm(h) : '', same: matches(step).length }
   }
 
   // ---------- ENSINAR ----------
@@ -35,11 +43,12 @@
     const el = ev.target.closest && ev.target.closest(CLICK)
     if (!el || el.closest('#uc-pix-banner')) return
     const step = { type: 'click', role: roleOf(el), label: labelOf(el) }
+    const extra = where(el, step) // antes de qualquer espera: o clique pode trocar a tela
     const learn = await get('learn')
     if (!learn || !step.label || sensitive(el)) return
     const last = learn.steps[learn.steps.length - 1]
     if (last && last.type === 'click' && last.role === step.role && last.label === step.label) return
-    learn.steps.push(step)
+    learn.steps.push({ ...step, ...extra })
     await set({ learn })
   }, true)
   document.addEventListener('change', async (ev) => {
@@ -48,7 +57,7 @@
     if (!learn || !isField(el) || sensitive(el) || !(money(el.value) > 0)) return
     // Só o campo do valor: precisa ser exatamente o valor que você disse que ia gerar.
     if (Math.abs(money(el.value) - learn.amount) > 0.004) return
-    if (!learn.steps.some((s) => s.type === 'amount')) learn.steps.push({ type: 'amount', role: roleOf(el), label: labelOf(el) })
+    if (!learn.steps.some((s) => s.type === 'amount')) learn.steps.push({ type: 'amount', role: roleOf(el), label: labelOf(el), ...where(el, { type: 'amount', role: roleOf(el), label: labelOf(el) }) })
     await set({ learn })
   }, true)
 
