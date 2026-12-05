@@ -22,12 +22,15 @@ export default async function PixPage({ params }: { params: { ws: string } }) {
   } catch (e) {
     error = e instanceof Error ? e.message : 'Não consegui carregar.'
   }
-  const [{ data: open }, { data: history }, { data: cfg }, { data: groups }, { data: targets }] = await Promise.all([
+  const [{ data: open }, { data: history }, { data: cfg }, { data: groups }, { data: targets }, { data: keys }, { data: session }] = await Promise.all([
     db.from('pix_topups').select(TOPUP_FIELDS).eq('workspace_id', workspace.id).in('status', ['aguardando_pix', 'recebido', 'agendado', 'enviando', 'falhou']).order('created_at'),
     db.from('pix_topups').select(TOPUP_FIELDS).eq('workspace_id', workspace.id).in('status', ['enviado', 'cancelado']).order('updated_at', { ascending: false }).limit(60),
     db.from('pix_config').select('message, test_group_jid').eq('workspace_id', workspace.id).maybeSingle(),
     db.from('whatsapp_groups').select('jid, name').eq('workspace_id', workspace.id).order('name').limit(1000),
     db.from('report_targets').select('group_jid').eq('workspace_id', workspace.id).not('group_jid', 'is', null),
+    // Extensão PIX ativa = chave pix:escrever usada há pouco (ela consulta a fila a cada minuto).
+    db.from('api_keys').select('last_used_at').eq('workspace_id', workspace.id).is('revoked_at', null).contains('scopes', ['pix:escrever']).not('last_used_at', 'is', null).order('last_used_at', { ascending: false }).limit(1),
+    db.from('whatsapp_sessions').select('status, worker_seen_at').eq('workspace_id', workspace.id).maybeSingle(),
   ])
   const used = new Set((targets ?? []).map((t) => t.group_jid as string))
   const view = (t: any): TopupView => ({
@@ -48,6 +51,8 @@ export default async function PixPage({ params }: { params: { ws: string } }) {
     sentAt: t.sent_at,
     error: t.error,
     updatedAt: t.updated_at,
+    createdAt: t.created_at,
+    approvedAt: t.approved_at,
   })
   return (
     <PixScreen
@@ -58,6 +63,12 @@ export default async function PixPage({ params }: { params: { ws: string } }) {
       history={(history ?? []).map(view)}
       config={{ message: cfg?.message ?? '{saudacao} Time, segue nosso abastecimento de PIX 🚀', testGroupJid: cfg?.test_group_jid ?? null }}
       testGroups={(groups ?? []).filter((g) => !used.has(g.jid)).map((g) => ({ jid: g.jid, name: g.name }))}
+      live={{
+        extensionSeenAt: keys?.[0]?.last_used_at ?? null,
+        whatsappOk: session ? session.status === 'ready' : null,
+        whatsappCheckedAt: session?.worker_seen_at ?? null,
+        aiReady: Boolean(process.env.ANTHROPIC_API_KEY),
+      }}
     />
   )
 }

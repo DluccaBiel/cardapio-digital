@@ -70,9 +70,9 @@ try {
   await page.goto(`${HUB}/a/${WS}/sdr`)
   await page.waitForURL(/abastecimento-pix/, { timeout: 90000 })
   log(true, 'SDR leva para Abastecimento PIX')
-  log(await page.getByLabel('Pedir Pix de Pix Ana E2E').isChecked() && !(await page.getByLabel('Pedir Pix de Pix Caio E2E').isChecked()), 'saldo baixo vem marcado; saldo bom não')
-  log((await page.getByLabel('Valor de Pix Ana E2E').inputValue()) === '120,00', 'valor completa 7 dias')
-  await page.getByLabel('Valor de Pix Bia E2E').fill('60,00')
+  log(await page.locator('table').getByLabel('Pedir Pix de Pix Ana E2E').isChecked() && !(await page.locator('table').getByLabel('Pedir Pix de Pix Caio E2E').isChecked()), 'saldo baixo vem marcado; saldo bom não')
+  log((await page.locator('table').getByLabel('Valor de Pix Ana E2E').inputValue()) === '120,00', 'valor completa 7 dias')
+  await page.locator('table').getByLabel('Valor de Pix Bia E2E').fill('60,00')
   await page.getByRole('button', { name: /^Pedir Pix de 2/ }).click()
   await page.getByText('2 pedido(s) criado(s)').waitFor({ timeout: 60000 })
   const q = (await (await api('queue')).json()).data
@@ -89,7 +89,7 @@ try {
   log(sent.length === 0, 'receber não envia nada sem OK')
 
   await page.reload()
-  await page.getByText('Prontos para enviar (2)').waitFor({ timeout: 60000 })
+  await page.getByText('Conferir e enviar (2)').waitFor({ timeout: 60000 })
   if (OUT) await page.screenshot({ path: `${OUT}/pix.png`, fullPage: true })
   // Alguém troca o grupo da Bia depois que o Pix chegou.
   await rest(`report_targets?ad_account_id=eq.${bia.a.id}`, { method: 'PATCH', body: JSON.stringify({ group_jid: ana.jid }) })
@@ -112,7 +112,7 @@ try {
   // Falha no meio: não reenvia sozinho.
   log((await cap({ account_id: caio.ext, amount: 80, code: pix('c') })).s === 201, 'Pix gerado sem pedido também espera o OK')
   await page.reload()
-  await page.getByText('Prontos para enviar (1)').waitFor({ timeout: 60000 })
+  await page.getByText('Conferir e enviar (1)').waitFor({ timeout: 60000 })
   breakNext = true
   await page.getByRole('button', { name: /Conferir e enviar 1/ }).click()
   await page.getByRole('button', { name: /^OK, enviar 1/ }).click()
@@ -120,9 +120,9 @@ try {
   await page.waitForTimeout(25000)
   log(of(caio.jid).length === 0, 'falha não reenvia sozinha')
   await page.getByRole('button', { name: 'Conferir de novo' }).click()
-  await page.getByText('Prontos para enviar (1)').waitFor({ timeout: 60000 })
-  await page.locator('li', { hasText: 'Pix Caio E2E' }).first().getByRole('button', { name: 'Cancelar' }).click()
-  await page.getByText('Prontos para enviar (0)').waitFor({ timeout: 60000 })
+  await page.getByText('Conferir e enviar (1)').waitFor({ timeout: 60000 })
+  await page.locator('#prontos li', { hasText: 'Pix Caio E2E' }).first().getByRole('button', { name: 'Cancelar' }).click()
+  await page.getByText('Conferir e enviar (0)').waitFor({ timeout: 60000 })
 
   // Diário
   await page.locator('tr', { hasText: 'Pix Caio E2E' }).getByRole('button', { name: 'Editar' }).click()
@@ -137,6 +137,34 @@ try {
   await page.getByLabel('Valor do pedido').fill('40,00')
   await page.getByRole('button', { name: 'Salvar', exact: true }).first().click()
   await page.getByText('Valor alterado.').waitFor({ timeout: 60000 })
+  log(await page.getByText('Assistente').isVisible() && (await page.locator('#meta').getByText(/Extensão (gerando|parada)/).count()) > 0, 'assistente e status da extensão na tela')
+
+  // Sem computador: gera "pelo celular" e cola. Conta e valor vêm do pedido.
+  await page.getByRole('button', { name: 'Gerar pelo celular' }).click()
+  await page.getByText(/Conta 8800+3 · R\$\s?40,00/).waitFor({ timeout: 30000 })
+  log(true, 'celular: modal usa o valor ATUAL do pedido')
+  log((await page.getByRole('link', { name: /Abrir a cobrança/ }).getAttribute('href')).includes(`asset_id=${caio.ext}`), 'celular: link abre a cobrança da conta certa')
+  await page.getByLabel('Código Pix').fill(pix('a'))
+  await page.getByRole('button', { name: /^Guardar Pix de/ }).click()
+  await page.getByText(/já foi usado|Este código/).first().waitFor({ timeout: 60000 })
+  log(true, 'celular: código de outro cliente é recusado')
+  await page.getByLabel('Código Pix').fill(pix('d'))
+  await page.getByRole('button', { name: /^Guardar Pix de/ }).click()
+  await page.getByText(/Pix de Pix Caio E2E guardado/).waitFor({ timeout: 60000 })
+  await page.getByText('Conferir e enviar (1)').waitFor({ timeout: 60000 })
+  log((await get(`pix_topups?ad_account_id=eq.${caio.a.id}&status=eq.recebido`)).some((t) => Number(t.amount) === 40 && t.captured_via === 'colado'), 'celular: Pix guardado no pedido certo, sem enviar')
+  log(sent.length === 4, 'celular: nada enviado sem o OK')
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await page.context().storageState() })
+  const m = await phone.newPage()
+  await m.goto(`${HUB}/a/${WS}/abastecimento-pix`)
+  await m.getByText('Conferir e enviar (1)').waitFor({ timeout: 60000 })
+  log(!(await m.locator('table').isVisible()) && (await m.getByRole('button', { name: /^Conferir e enviar 1/ }).isVisible()) && (await m.evaluate(() => document.documentElement.scrollWidth <= 392)), 'celular: cartões no lugar da tabela, botão fixo embaixo e sem rolagem para o lado')
+  if (OUT) await m.screenshot({ path: `${OUT}/pix-celular.png`, fullPage: true })
+  await phone.close()
+  await page.locator('#prontos li', { hasText: 'Pix Caio E2E' }).first().getByRole('button', { name: 'Cancelar' }).click()
+  await page.getByText('Conferir e enviar (0)').waitFor({ timeout: 60000 })
+
+  await page.locator('summary', { hasText: 'Mensagem e teste' }).click()
 
   // Teste no grupo "Eu"
   await page.locator('select').last().selectOption({ label: 'Eu' })

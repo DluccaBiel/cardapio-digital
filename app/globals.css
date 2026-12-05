@@ -399,9 +399,14 @@ a:hover { text-decoration: underline; }
 .no-scrollbar::-webkit-scrollbar { display: none; width: 0; height: 0; }
 
 /* Luz de status do cliente: vermelho pisca, verde respira devagar. */
-.uc-lamp { position: relative; display: inline-block; width: 11px; height: 11px; flex-shrink: 0; border-radius: 9999px; background: radial-gradient(circle at 35% 30%, #fff 0%, currentColor 38%, currentColor 100%); box-shadow: 0 0 6px 1px currentColor, 0 0 14px 2px currentColor; }
-.uc-lamp-blink { animation: uc-lamp-blink 1s ease-in-out infinite; }
-.uc-lamp-soft { animation: uc-lamp-soft 3.6s ease-in-out infinite; }
-@keyframes uc-lamp-blink { 0%, 45% { opacity: 1; box-shadow: 0 0 8px 2px currentColor, 0 0 22px 5px currentColor; } 60%, 90% { opacity: .22; box-shadow: 0 0 2px 0 currentColor; } 100% { opacity: 1; } }
-@keyframes uc-lamp-soft { 0%, 100% { opacity: .78; box-shadow: 0 0 4px 0 currentColor; } 50% { opacity: 1; box-shadow: 0 0 8px 1px currentColor, 0 0 14px 2px currentColor; } }
-@media (prefers-reduced-motion: reduce) { .uc-lamp-blink, .uc-lamp-soft { animation: none; } }
+/* Pisca também com "reduzir animações" do Windows/celular ligado: é um aviso de status (só opacidade, sem movimento). */
+.uc-lamp { position: relative; display: inline-block; width: 8px; height: 8px; flex-shrink: 0; border-radius: 9999px; background: radial-gradient(circle at 35% 30%, #fff 0%, currentColor 40%, currentColor 100%); box-shadow: 0 0 4px 1px currentColor, 0 0 10px 1px currentColor; }
+.uc-lamp-blink { animation: uc-lamp-blink 1s ease-in-out infinite !important; }
+.uc-lamp-soft { animation: uc-lamp-soft 3.6s ease-in-out infinite !important; }
+@keyframes uc-lamp-blink { 0%, 45% { opacity: 1; box-shadow: 0 0 6px 1px currentColor, 0 0 14px 3px currentColor; } 60%, 90% { opacity: .2; box-shadow: 0 0 1px 0 currentColor; } 100% { opacity: 1; } }
+@keyframes uc-lamp-soft { 0%, 100% { opacity: .75; box-shadow: 0 0 3px 0 currentColor; } 50% { opacity: 1; box-shadow: 0 0 6px 1px currentColor, 0 0 10px 1px currentColor; } }
+
+/* Barra "trabalhando" sem porcentagem conhecida (ex.: extensão gerando na Meta). */
+.uc-progress-indet { position: relative; overflow: hidden; }
+.uc-progress-indet::after { content: ''; position: absolute; inset: 0; width: 35%; border-radius: inherit; background: linear-gradient(90deg, transparent, #D7141F, transparent); box-shadow: 0 0 10px #D7141F; animation: uc-indet 1.4s ease-in-out infinite; }
+@keyframes uc-indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
