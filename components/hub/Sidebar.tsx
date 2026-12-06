@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react'
 import { brand } from '@undercut/brand'
 import { DISPAROS_ENABLED, SDR_ENABLED } from '@/lib/features'
 import {
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -14,6 +13,7 @@ import {
   Megaphone,
   Puzzle,
   QrCode,
+  Rocket,
   Send,
   Settings2,
   Target,
@@ -23,7 +23,7 @@ import {
 
 const items = [
   { key: 'visao-geral', label: 'Visão geral', icon: LayoutGrid },
-  { key: 'agenda', label: 'Agenda', icon: CalendarDays },
+  { key: 'onboard', label: 'Onboard', icon: Rocket },
   { key: 'contas', label: 'Contas de anúncio', icon: Megaphone },
   { key: 'relatorios', label: 'Relatórios', icon: FileText },
   { key: 'clientes-prospecao', label: 'Prospecção', icon: Target },

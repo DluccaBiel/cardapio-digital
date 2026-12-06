@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   ArrowRight,
-  CalendarDays,
+  Rocket,
   FileText,
   LayoutGrid,
   Megaphone,
@@ -20,7 +20,7 @@ const shortcuts = [
   { key: 'contas', label: 'Contas de anúncio', icon: Megaphone },
   { key: 'relatorios', label: 'Relatórios', icon: FileText },
   { key: 'cardapio', label: 'Cardápio', icon: UtensilsCrossed },
-  { key: 'agenda', label: 'Agenda', icon: CalendarDays },
+  { key: 'onboard', label: 'Onboard', icon: Rocket },
   { key: 'extensoes', label: 'Extensões', icon: Puzzle },
 ]
 

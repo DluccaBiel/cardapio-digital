@@ -208,6 +208,13 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Extensão v0.10.0: gera em janela **minimizada** (`awake.js`); só se falhar antes de gerar, repete numa janela à frente.
 - Testes: `tests/pix.test.ts`, `node scripts/e2e-pix.mjs` (27/27, WhatsApp falso). Teste real só no grupo "Eu" (QR falso). Migration `20261203190000_pix_topups.sql`.
 
+## 🚀 Onboard — campanhas Meta padronizadas (07/12/2026)
+
+- Menu **Onboard** (`/a/{ws}/onboard`, no lugar de "Agenda"; `/agenda` redireciona). Só dono/coordenador. Fluxo: conta do cliente → tipo (Tráfego/Vendas/Engajamento) → modelo (**boas práticas** em `lib/campaigns/build.ts` `PRESETS`, ou **copiado** de uma campanha existente: objetivo, otimização, público sem públicos personalizados, chamada) → página/pixel/link/público → criativos (posts do Instagram ou imagem/vídeo enviados ao bucket privado `campaign-media`, link assinado) → orçamento.
+- **Tudo nasce PAUSADO** (`lib/campaigns/meta.ts` `createCampaign`; falha no meio = apaga a campanha criada). Ativar é clique separado com confirmação (`activateAction`). Histórico em `campaign_launches`, modelos em `campaign_templates` (migration `20261207120000_campaign_onboard.sql`).
+- Precisa do Facebook reconectado com `ads_management`, `pages_show_list`, `pages_read_engagement`, `instagram_basic` (em produção vêm da configuração de login da Meta — `META_LOGIN_CONFIG_ID` — editar lá antes). Para vender a outras empresas: Acesso Avançado + verificação da empresa no app da Meta.
+- Testes: `tests/campaigns.test.ts` (Meta falsa).
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.

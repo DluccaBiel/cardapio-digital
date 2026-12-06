@@ -9,7 +9,8 @@ import { brand } from '@undercut/brand'
 import { authParams, dialogBase, graphBase, graphGet, graphVersion, isGraphUrl, MetaError } from './graph'
 import { summarizeCampaigns, type AdsetGoal, type CampaignInsightRow, type CampaignSummary } from '../reports/campaign-results'
 
-export const META_SCOPES = ['ads_read', 'business_management'] as const
+// ads_management + páginas + Instagram: Onboard (criar campanhas pausadas e usar posts do Instagram).
+export const META_SCOPES = ['ads_read', 'business_management', 'ads_management', 'pages_show_list', 'pages_read_engagement', 'instagram_basic'] as const
 
 /** Cookie httpOnly com o state do OAuth (nonce + workspace). */
 export const META_STATE_COOKIE = 'uc_meta_oauth'

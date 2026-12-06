@@ -2,7 +2,7 @@
 export const ACCESS_MENUS = [
   { key: 'visao-geral', label: 'Visão geral e clientes' },
   { key: 'contas', label: 'Contas de anúncio' },
-  { key: 'agenda', label: 'Agenda' },
+  { key: 'onboard', label: 'Onboard (campanhas)' },
   { key: 'relatorios', label: 'Relatórios' },
   { key: 'extensoes', label: 'Extensões' },
 ] as const

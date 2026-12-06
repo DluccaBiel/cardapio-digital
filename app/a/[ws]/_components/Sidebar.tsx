@@ -10,7 +10,7 @@ type Item = { href: string; label: string; icon: Parameters<typeof Icon>[0]['nam
 
 const ITEMS: (ws: string) => Item[] = (ws) => [
   { href: `/a/${ws}/visao-geral`, label: 'Visão geral', icon: 'grid' },
-  { href: `/a/${ws}/agenda`, label: 'Agenda', icon: 'calendar' },
+  { href: `/a/${ws}/onboard`, label: 'Onboard', icon: 'calendar' },
   { href: `/a/${ws}/contas`, label: 'Contas de anúncio', icon: 'megaphone' },
   { href: `/a/${ws}/relatorios`, label: 'Relatórios', icon: 'file' },
   { href: `/a/${ws}/cardapio`, label: 'Cardápio', icon: 'utensils' },
