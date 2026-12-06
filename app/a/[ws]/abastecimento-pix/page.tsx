@@ -6,7 +6,7 @@ import { ensureDaily, loadPixAccounts, TOPUP_FIELDS, type PixAccount } from '../
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 300 // o envio depois do OK continua em segundo plano (waitUntil)
 export const metadata = { title: 'Undercut — Abastecimento PIX' }
 
 export default async function PixPage({ params }: { params: { ws: string } }) {

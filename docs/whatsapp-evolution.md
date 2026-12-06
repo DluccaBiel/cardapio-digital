@@ -28,6 +28,11 @@ Ainda no robô (fora deste escopo): **SDR WhatsApp** (respostas da IA) e a pesqu
 
 ## 1. Hospedar a Evolution API (uma vez)
 
+**Kit pronto (recomendado, desde 06/12/2026):** `infra/evolution-oracle/` — VM Always Free da Oracle + Caddy (HTTPS em `<ip>.sslip.io`).
+Você cria a VM (passo a passo em `infra/evolution-oracle/LEIA-ME.md`) e roda `conectar-oracle.ps1 -Ip ... -Chave ...`: instala tudo,
+grava `EVOLUTION_API_URL`/`EVOLUTION_API_KEY` na Vercel e faz o redeploy, sem exibir chaves. Depois disso **não** use mais
+`infra/evolution-local/iniciar-whatsapp.ps1` (ele aponta a Vercel de volta para o túnel do PC).
+
 Precisa de uma máquina **sempre ligada** com Docker. Opção gratuita de verdade: **Oracle Cloud – Always Free**
 (VM ARM gratuita para sempre; pede cartão só para verificação). Alternativas pagas simples: Railway/Fly (~US$ 5/mês)
 ou qualquer VPS. Plano grátis que "dorme" (ex.: Render free) **não serve** — derruba o WhatsApp.
@@ -79,6 +84,9 @@ O plano gratuito da Vercel só roda cron 1×/dia, então use um agendador extern
 - URL: `https://undercuthub.vercel.app/api/cron/whatsapp`
 - A cada 1 minuto, método GET
 - Cabeçalho: `Authorization: Bearer <CRON_SECRET>` (o mesmo cadastrado na Vercel)
+
+Abastecimento PIX: o "Conferir e enviar" já dispara o envio no servidor em segundo plano (`waitUntil`, até ~4 min),
+então funciona do celular com a tela fechada mesmo sem agendador. O agendador continua necessário para relatórios agendados.
 
 Sem esse agendador, agendamentos e filas só andam enquanto uma tela de Relatórios/Disparos estiver aberta
 (ou quando você clica em enviar/iniciar). Agendamento perdido por mais de 3 h é reagendado, nunca enviado fora de hora.

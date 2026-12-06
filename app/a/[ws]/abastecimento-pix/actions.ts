@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { waitUntil } from '@vercel/functions'
 import { z } from 'zod'
 import { managedAccess } from '../../../../lib/access'
 import { audit } from '../../../../lib/audit'
@@ -123,6 +124,9 @@ export async function approvePixAction(ws: string, input: unknown): Promise<{ ok
   } catch (e) {
     errors.push(e instanceof Error ? e.message : 'Falha ao conferir.')
   }
+  // Depois do OK, o servidor continua enviando sozinho (até ~4 min, ≥ 20 s entre mensagens):
+  // não precisa deixar a tela aberta nem ligar nada pelo terminal. A tela e o relógio só completam o que sobrar.
+  if (approved > 0) waitUntil(whatsappTick(c.db, c.ws, Date.now() + 240_000).catch(() => undefined))
   refresh(ws)
   return { ok: true, approved, errors }
 }
