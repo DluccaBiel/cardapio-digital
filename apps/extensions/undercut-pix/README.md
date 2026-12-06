@@ -24,3 +24,6 @@ Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-sc
 
 ## Começa sozinha pelo Undercut (v0.8.0)
 Com a tela **Abastecimento PIX** do Undercut aberta no MESMO Chrome, a extensão (`hub.js`, só lê a tela) vê "2. Esperando o Pix da Meta (N)" e começa na hora — não precisa abrir o botão PIX nem esperar o relógio de 1 min. Gera um Pix por conta (pedido direto ou pela tela, cada conta na própria aba) e guarda no ponto 1. O WhatsApp só sai depois do seu "Conferir e enviar". Teste: `node scripts/test-pix-kick.mjs` (5).
+
+## Mostra no celular por que não gerou (v0.9.0)
+Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/pix/report`, escopo `pix:escrever`) a última linha de cada pedido ainda esperando (ex.: "Pingo: a Meta pediu login"). Aparece embaixo do pedido em "Esperando o Pix da Meta" — dá para ver de qualquer aparelho. Nunca envia código Pix (o servidor mascara qualquer coisa parecida) e só grava em pedido `aguardando_pix` do mesmo workspace.

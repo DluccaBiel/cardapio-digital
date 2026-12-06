@@ -216,7 +216,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   const approve = async (list: TopupView[]) => {
     const r = await batch('Liberando para envio', list, (t) => approvePixAction(ws, [{ id: t.id, updatedAt: t.updatedAt, amount: t.amount, groupJid: t.groupJid, clientId: t.clientId }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (t) => t.clientName)
     setConfirm(null)
-    say(`${r.done} liberado(s) para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ' Sai um a cada ~20 s — deixe esta tela aberta.'}`, r.errors.length > 0)
+    say(`${r.done} liberado(s) para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ' Sai um a cada ~20 s — pode fechar a tela, o servidor continua enviando.'}`, r.errors.length > 0)
   }
 
   // Status de agora (barra de baixo): ação do usuário > envio em andamento > extensão gerando > em dia.

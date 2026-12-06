@@ -165,12 +165,26 @@ self.ucAutoTick = async function () {
     // Contas que recusaram o pedido direto: segue a tela, uma por vez, cada uma na própria aba.
     for (const it of (res?.screen || []).slice(0, 5)) lines.push(await screenJob(it))
     await chrome.storage.local.set({ autoLast: { at: Date.now(), lines } })
+    await reportLines(key, todo, lines)
     return lines.join('\n')
   } finally {
     if (opened) await wait(3000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
     await chrome.storage.local.set({ autoLock: 0 })
     if (again) { again = false; setTimeout(() => self.ucAutoTick(), 3000) }
   }
+}
+
+/** Conta ao Undercut o que aconteceu com cada pedido (aparece na tela, inclusive no celular). Nunca manda código Pix. */
+async function reportLines(key, todo, lines) {
+  const items = todo
+    .map((i) => {
+      const mine = lines.filter((l) => l.startsWith(`${i.client_name}:`))
+      const line = mine.length ? mine[mine.length - 1].slice(i.client_name.length + 1).trim() : lines.length === 1 ? lines[0] : ''
+      return { id: i.id, message: line.slice(0, 300) }
+    })
+    .filter((x) => x.message && !/guardado ✓/.test(x.message))
+  if (!items.length) return
+  await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items }) }).catch(() => undefined)
 }
 
 const DETAILS = (id) => `https://adsmanager.facebook.com/adsmanager/billing_hub/accounts/details?asset_id=${id}&act=${id}&payment_account_id=${id}`
