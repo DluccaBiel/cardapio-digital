@@ -107,6 +107,8 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
+// Garante o relógio sempre que o service worker sobe (recarga, atualização, Chrome reaberto): sem ele a coleta para em silêncio.
+chrome.alarms.get(AUTO).then((a) => { if (!a) chrome.alarms.create(AUTO, { periodInMinutes: 1 }) })
 // A tela "Abastecimento PIX" do Undercut avisa quando há pedido esperando: começa na hora.
 // Se já estiver rodando, roda de novo assim que terminar.
 let again = false
