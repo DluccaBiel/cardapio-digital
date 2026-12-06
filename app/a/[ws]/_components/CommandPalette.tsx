@@ -32,7 +32,7 @@ export function CommandPalette({ open, onClose, ws }: { open: boolean; onClose: 
     })
     return [
       nav('Ir para Visão geral', '/visao-geral'),
-      nav('Ir para Agenda', '/agenda'),
+      nav('Ir para Onboard', '/onboard'),
       nav('Ir para Contas de anúncio', '/contas'),
       nav('Ir para Relatórios', '/relatorios'),
       nav('Ir para Cardápio', '/cardapio'),
