@@ -1,4 +1,4 @@
-# Leva o WhatsApp do Undercut para a VM da Oracle (24 h, sem o seu PC) e aponta a Vercel para ela.
+﻿# Leva o WhatsApp do Undercut para a VM da Oracle (24 h, sem o seu PC) e aponta a Vercel para ela.
 #
 # Uso (na pasta do projeto), depois de criar a VM (ver LEIA-ME.md):
 #   powershell -ExecutionPolicy Bypass -File infra\evolution-oracle\conectar-oracle.ps1 -Ip 123.45.67.89 -Chave "$env:USERPROFILE\Downloads\ssh-key-AAAA.key"
@@ -6,8 +6,8 @@
 # O que faz: copia as chaves (sem exibir) e os arquivos para a VM, instala Docker + Evolution + HTTPS (Caddy),
 # grava EVOLUTION_API_URL/EVOLUTION_API_KEY na Vercel (Production) e faz o redeploy. Depois: Relatórios -> Conexões -> Gerar QR code.
 param(
-  [Parameter(Mandatory = $true)][string]$Ip,
-  [Parameter(Mandatory = $true)][string]$Chave,
+  [string]$Ip,
+  [string]$Chave,
   [string]$Usuario = 'ubuntu'
 )
 $ErrorActionPreference = 'Continue'
@@ -16,6 +16,12 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Resolve-Path (Join-Path $here '..\..')
 Set-Location $root
 
+if (-not $Ip -or $Ip -eq 'SEU_IP') { $Ip = (Read-Host 'IP público da VM (Oracle -> Instances -> Public IP address)').Trim() }
+if (-not $Chave -or -not (Test-Path $Chave)) {
+  $found = Get-ChildItem (Join-Path $env:USERPROFILE 'Downloads') -File -Filter 'ssh-key*.key' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '\.pub$' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($found) { $Chave = $found.FullName; Write-Host "Usando a chave $($found.Name) de Downloads." }
+  else { throw 'Não achei a chave privada (ssh-key-....key) em Downloads. Na Oracle, ao criar a VM, clique em "Save private key".' }
+}
 if ($Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw 'Informe o IP público da VM (ex.: 123.45.67.89).' }
 if (-not (Test-Path $Chave)) { throw "Não achei a chave SSH em $Chave." }
 $domain = ($Ip -replace '\.', '-') + '.sslip.io'

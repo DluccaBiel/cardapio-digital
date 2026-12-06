@@ -22,8 +22,11 @@ Aqui ele passa a rodar numa VM **Always Free** da Oracle, sempre ligada, com HTT
 ## 2. Ligar (no seu PC, na pasta do projeto)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File infra\evolution-oracle\conectar-oracle.ps1 -Ip SEU_IP -Chave "$env:USERPROFILE\Downloads\ssh-key-AAAA-MM-DD.key"
+powershell -ExecutionPolicy Bypass -File infra\evolution-oracle\conectar-oracle.ps1
 ```
+
+Ele pergunta o IP público da VM e acha sozinho a chave `ssh-key-....key` mais recente em Downloads
+(ou passe `-Ip 123.45.67.89 -Chave "C:\caminho\da\chave.key"`).
 
 O script copia tudo, instala Docker + Evolution + HTTPS na VM, grava `EVOLUTION_API_URL`/`EVOLUTION_API_KEY` na Vercel
 e faz o redeploy. Nenhuma chave aparece na tela.
