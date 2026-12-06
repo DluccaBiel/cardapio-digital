@@ -19,7 +19,7 @@ import {
 import { cn, Modal } from '@/components/hub/ui'
 import { formatBRL } from '@/lib/format'
 import { extensionOnline, pixInsights, type Insight } from '@/lib/pix/assistant'
-import { pixMessage, type PixRule } from '@/lib/pix/rules'
+import { AUTO_HOUR, daysText, pixMessage, WEEKDAYS, type PixRule } from '@/lib/pix/rules'
 import type { PixAccount } from '@/lib/pix/service'
 
 export type TopupView = {
@@ -187,7 +187,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   }, [hasSending, ws])
 
   const amountOf = (a: PixAccount) => amounts[a.id] ?? (a.suggestion.amount > 0 ? showMoney(a.suggestion.amount) : '')
-  const isPicked = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id) && (picked[a.id] ?? a.suggestion.due)
+  const isPicked = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id) && (picked[a.id] ?? false)
   const selected = accounts.filter((a) => isPicked(a) && parseMoney(amountOf(a)) >= 1)
   const toSend = ready.filter((t) => ok[t.id] ?? true)
   const total = (l: { amount: number }[]) => l.reduce((s, x) => s + x.amount, 0)
@@ -490,7 +490,8 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   )
 }
 
-const ruleText = (r: PixRule) => (!r.active ? 'Desligada' : r.dailyEnabled ? `Todo dia ${formatBRL(r.dailyAmount ?? 0)}` : r.fixedAmount ? `Fixo ${formatBRL(r.fixedAmount)}` : `Completa ${r.targetDays} dias`)
+const ruleText = (r: PixRule) =>
+  r.dailyEnabled ? `${daysText(r.days)} · ${formatBRL(r.dailyAmount ?? r.fixedAmount ?? 0)}` : !r.active ? 'Desligada' : r.fixedAmount ? `Fixo ${formatBRL(r.fixedAmount)}` : `Completa ${r.targetDays} dias`
 
 function DaysBadge({ a }: { a: PixAccount }) {
   const d = a.suggestion.daysLeft
@@ -588,23 +589,48 @@ function AmountEdit({ value, disabled, onSave }: { value: number; disabled: bool
 }
 
 function RuleModal({ acc, busy, onClose, onSave }: { acc: PixAccount; busy: boolean; onClose: () => void; onSave: (r: PixRule) => void }) {
-  const [r, setR] = useState({ ...acc.rule, fixed: acc.rule.fixedAmount ? showMoney(acc.rule.fixedAmount) : '', daily: acc.rule.dailyAmount ? showMoney(acc.rule.dailyAmount) : '' })
+  const [r, setR] = useState({ ...acc.rule, fixed: acc.rule.fixedAmount ? showMoney(acc.rule.fixedAmount) : '', daily: acc.rule.dailyAmount ? showMoney(acc.rule.dailyAmount) : '', picks: acc.rule.days ?? [0, 1, 2, 3, 4, 5, 6] })
   const row = 'flex items-center justify-between gap-3 py-1.5 text-[13px]'
   return (
     <Modal title={`Regra · ${acc.clientName ?? acc.name}`} description={`Conta ${acc.externalId}`} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          onSave({ active: r.active, fixedAmount: r.fixed.trim() ? parseMoney(r.fixed) : null, targetDays: r.targetDays, lowDays: r.lowDays, dailyEnabled: r.dailyEnabled, dailyAmount: r.daily.trim() ? parseMoney(r.daily) : null })
+          onSave({ active: r.active, fixedAmount: r.fixed.trim() ? parseMoney(r.fixed) : null, targetDays: r.targetDays, lowDays: r.lowDays, dailyEnabled: r.dailyEnabled, dailyAmount: r.daily.trim() ? parseMoney(r.daily) : null, days: r.picks.length ? r.picks : null })
         }}
       >
         <label className={row}>Avisar quando o saldo baixar<input type="checkbox" checked={r.active} onChange={(e) => setR({ ...r, active: e.target.checked })} /></label>
         <label className={row}>Avisar com quantos dias de saldo<input type="number" min={0} max={30} className={cn(input, 'w-20')} value={r.lowDays} onChange={(e) => setR({ ...r, lowDays: Number(e.target.value) })} /></label>
         <label className={row}>Completar quantos dias de gasto<input type="number" min={1} max={60} className={cn(input, 'w-20')} value={r.targetDays} onChange={(e) => setR({ ...r, targetDays: Number(e.target.value) })} /></label>
         <label className={row}>Valor fixo em R$ (vazio = calcular)<input inputMode="decimal" className={cn(input, 'w-24')} value={r.fixed} onChange={(e) => setR({ ...r, fixed: e.target.value })} /></label>
-        <label className={row}>Pedir todos os dias<input type="checkbox" checked={r.dailyEnabled} onChange={(e) => setR({ ...r, dailyEnabled: e.target.checked })} /></label>
-        {r.dailyEnabled && <label className={row}>Valor de cada dia em R$<input inputMode="decimal" required className={cn(input, 'w-24')} value={r.daily} onChange={(e) => setR({ ...r, daily: e.target.value })} /></label>}
-        <button type="submit" className={cn(primary, 'mt-3 w-full')} disabled={busy}>Salvar regra</button>
+        <label className={row}>Pedir sozinho em dias da semana<input type="checkbox" checked={r.dailyEnabled} onChange={(e) => setR({ ...r, dailyEnabled: e.target.checked })} /></label>
+        {r.dailyEnabled && (
+          <>
+            <fieldset className="py-1.5">
+              <legend className="text-[13px]">Dias do pedido (a partir das {AUTO_HOUR}h)</legend>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {WEEKDAYS.map((d, i) => {
+                  const on = r.picks.includes(i)
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setR({ ...r, picks: on ? r.picks.filter((x) => x !== i) : [...r.picks, i].sort((x, y) => x - y) })}
+                      className={cn('min-h-[36px] min-w-[44px] rounded-[8px] border px-2 text-[12px] font-bold', on ? 'border-[#D7141F] bg-[#D7141F]/15 text-[#F7F5F1]' : 'border-[#2A2A2E] text-[#AFAAA3]')}
+                    >
+                      {d}
+                    </button>
+                  )
+                })}
+              </div>
+            </fieldset>
+            <label className={row}>Valor de cada pedido em R$ (vazio = valor fixo)<input inputMode="decimal" required={!r.fixed.trim()} className={cn(input, 'w-24')} value={r.daily} onChange={(e) => setR({ ...r, daily: e.target.value })} /></label>
+            <p className="text-[12px] text-[#AFAAA3]">Nesses dias o pedido aparece sozinho, a extensão gera o Pix e ele fica esperando o seu OK. Depois do OK, sai no grupo do cliente pelo WhatsApp.</p>
+            {!r.picks.length && <p role="alert" className="text-[12px] text-[#FF8A90]">Marque pelo menos um dia.</p>}
+          </>
+        )}
+        <button type="submit" className={cn(primary, 'mt-3 w-full')} disabled={busy || (r.dailyEnabled && !r.picks.length)}>Salvar regra</button>
       </form>
     </Modal>
   )

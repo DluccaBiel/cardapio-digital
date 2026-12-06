@@ -27,3 +27,8 @@ Com a tela **Abastecimento PIX** do Undercut aberta no MESMO Chrome, a extensão
 
 ## Mostra no celular por que não gerou (v0.9.0)
 Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/pix/report`, escopo `pix:escrever`) a última linha de cada pedido ainda esperando (ex.: "Pingo: a Meta pediu login"). Aparece embaixo do pedido em "Esperando o Pix da Meta" — dá para ver de qualquer aparelho. Nunca envia código Pix (o servidor mascara qualquer coisa parecida) e só grava em pedido `aguardando_pix` do mesmo workspace.
+
+## v0.10.0 (06/12/2026) — sem janela na frente
+
+- A geração pela tela abre a conta numa **janela minimizada** (nada aparece na frente). O `awake.js` (registrado só durante a coleta, só em abas que já nascem escondidas) faz a página da Meta se ver visível, para ela mostrar o "Valor total".
+- Se a tela escondida falhar **antes** de gerar qualquer coisa (não leu o valor total, não abriu "Adicionar fundos"…), tenta de novo uma vez numa janela à frente, que fecha sozinha. A linha do painel diz "(escondido não deu: …)" quando isso acontece.

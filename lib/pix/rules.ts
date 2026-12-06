@@ -47,8 +47,38 @@ export function parsePix(raw: string): PixCode {
 /** Dígitos do número da conta de anúncio ("act_123" ou "123" → "123"). */
 export const accountDigits = (v: string): string => v.replace(/^act_/i, '').replace(/\D/g, '')
 
-export type PixRule = { active: boolean; fixedAmount: number | null; targetDays: number; lowDays: number; dailyEnabled: boolean; dailyAmount: number | null }
-export const DEFAULT_RULE: PixRule = { active: true, fixedAmount: null, targetDays: 7, lowDays: 3, dailyEnabled: false, dailyAmount: null }
+/** `days`: dias da semana do pedido automático (0 = domingo … 6 = sábado); null = todos os dias. */
+export type PixRule = { active: boolean; fixedAmount: number | null; targetDays: number; lowDays: number; dailyEnabled: boolean; dailyAmount: number | null; days: number[] | null }
+export const DEFAULT_RULE: PixRule = { active: true, fixedAmount: null, targetDays: 7, lowDays: 3, dailyEnabled: false, dailyAmount: null, days: null }
+
+export const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const
+/** Hora (São Paulo) a partir da qual o pedido automático do dia é criado. */
+export const AUTO_HOUR = 7
+
+/** Dia da semana (0–6) e hora em São Paulo. */
+export function spWeekdayHour(now = new Date()): { weekday: number; hour: number } {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now)
+  const wd = parts.find((p) => p.type === 'weekday')?.value ?? 'Sun'
+  return { weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd), hour: Number(parts.find((p) => p.type === 'hour')?.value ?? 0) }
+}
+
+/** Valor do pedido automático: o valor próprio dele ou, se vazio, o valor fixo. */
+export const autoAmount = (r: PixRule): number | null => r.dailyAmount ?? r.fixedAmount
+
+/** O pedido automático deve sair hoje? (ligado, dia marcado, a partir de AUTO_HOUR em São Paulo). Independe do aviso de saldo. */
+export function autoDueToday(r: PixRule, now = new Date()): boolean {
+  if (!r.dailyEnabled || !autoAmount(r)) return false
+  const { weekday, hour } = spWeekdayHour(now)
+  return hour >= AUTO_HOUR && (!r.days || r.days.includes(weekday))
+}
+
+/** "Seg, Ter" · "Todo dia" · "Seg a Sex". */
+export function daysText(days: number[] | null): string {
+  if (!days || days.length === 7) return 'Todo dia'
+  const d = [...days].sort((a, b) => a - b)
+  if (d.join() === '1,2,3,4,5') return 'Seg a Sex'
+  return d.map((x) => WEEKDAYS[x]).join(', ')
+}
 
 export type Suggestion = { amount: number; daysLeft: number | null; due: boolean }
 

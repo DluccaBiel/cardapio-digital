@@ -203,6 +203,8 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Menu no lugar do SDR (`SDR_ENABLED=false` em `lib/features.ts`; dados e robô ficam). Só dono/coordenador, nunca em workspace de acesso. Escrita só por service role.
 - Fluxo: pedido (`aguardando_pix`) → Pix gerado na Meta e capturado (`recebido`) → **OK do usuário** → `agendado` → envio no grupo de `report_targets` (Evolution, ≥ 20 s). Conta, cliente e grupo são congelados e conferidos de novo (`lib/pix/rules.ts` `blockReason`). Falha **nunca** reenvia sozinha.
 - O Pix da Meta costuma não trazer valor nem conta no código: o vínculo vem do número da conta lido na tela. Extensão `apps/extensions/undercut-pix` só lê (não gera/paga); API `/api/v1/pix/{queue,capture}`.
+- **Pedido automático por dia da semana** (06/12/2026): regra da conta → "Pedir sozinho em dias da semana" (`pix_rules.daily_days`, null = todo dia; valor = `daily_amount` ou o valor fixo), criado a partir das 7h (São Paulo) por `ensureDaily` (tela e fila da extensão). Nada vem marcado por saldo baixo: a pessoa escolhe. Migration `20261206120000_pix_rule_days.sql`.
+- Extensão v0.10.0: gera em janela **minimizada** (`awake.js`); só se falhar antes de gerar, repete numa janela à frente.
 - Testes: `tests/pix.test.ts`, `node scripts/e2e-pix.mjs` (27/27, WhatsApp falso). Teste real só no grupo "Eu" (QR falso). Migration `20261203190000_pix_topups.sql`.
 
 ## 🗺️ Roadmap

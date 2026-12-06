@@ -76,7 +76,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       let u
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       if (u.protocol !== 'https:' || u.hostname !== 'www.facebook.com' || !u.pathname.startsWith('/billing_interfaces/third_party_initialization/')) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
-      const tab = (await chrome.windows.create({ url: u.href, focused: true, type: 'normal', width: 1280, height: 900 })).tabs[0]
+      const tab = (await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })).tabs[0]
       const { pending = {} } = await chrome.storage.local.get('pending')
       pending[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true }
       await chrome.storage.local.set({ pending })
@@ -134,6 +134,8 @@ self.ucAutoTick = async function () {
   const { key, auto = true, autoLock = 0, tried = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'tried'])
   if (!key) return 'sem login'
   if (Date.now() - autoLock < 4 * 60_000) return 'já rodando'
+  const { pending = {} } = await chrome.storage.local.get('pending')
+  if (!Object.values(pending).some((p) => Date.now() - p.at < 5 * 60_000)) await awake(false)
   let items
   try {
     const r = await fetch(`${HUB}/api/v1/pix/queue`, { headers: { 'X-API-Key': key } })
@@ -190,15 +192,36 @@ async function reportLines(key, todo, lines) {
 }
 
 const DETAILS = (id) => `https://adsmanager.facebook.com/adsmanager/billing_hub/accounts/details?asset_id=${id}&act=${id}&payment_account_id=${id}`
-/** Abre a conta numa aba só dela e deixa o screen.js gerar o Pix pela tela. Espera até 3 min. */
+// Sem nada na frente: a conta abre numa janela MINIMIZADA da extensão, com o awake.js fazendo a página se ver visível.
+// Só se a tela escondida falhar antes de gerar qualquer coisa, tenta de novo numa janela à frente (fecha sozinha).
+const AWAKE = 'uc-awake'
+const HIDDEN_FAIL = /não consegui ler o valor total|"Adicionar fundos" não abriu|não achei o campo do valor|não achei a opção PIX|não consegui deixar SÓ o PIX/
+async function awake(on) {
+  const has = (await chrome.scripting.getRegisteredContentScripts({ ids: [AWAKE] }).catch(() => [])).length > 0
+  if (on && !has) {
+    await chrome.scripting
+      .registerContentScripts([{ id: AWAKE, js: ['awake.js'], matches: ['https://adsmanager.facebook.com/*', 'https://business.facebook.com/*', 'https://www.facebook.com/*', 'https://*.ebanx.com/*', 'https://facebook.dlocal.com/*'], runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }])
+      .catch(() => undefined)
+  }
+  if (!on && has) await chrome.scripting.unregisterContentScripts({ ids: [AWAKE] }).catch(() => undefined)
+}
 async function screenJob(item) {
   if (!/^\d{5,25}$/.test(String(item.account_id))) return `${item.client_name}: conta inválida.`
-  // Janela própria e à frente: em aba de fundo o Chrome congela a tela e a Meta não mostra o "Valor total" (visto em 06/12/2026).
-  const win = await chrome.windows.create({ url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 })
+  await awake(true) // desligado na próxima volta do relógio sem tela pendente (a 2ª tela do Pix ainda pode estar abrindo)
+  const first = await screenTry(item, false)
+  if (!HIDDEN_FAIL.test(first)) return first
+  const second = await screenTry(item, true)
+  return `${second} (escondido não deu: ${first.slice(item.client_name.length + 2, item.client_name.length + 80)})`
+}
+/** Uma tentativa: abre a conta (janela minimizada ou à frente) e espera o screen.js dizer o que houve. Até 3 min. */
+async function screenTry(item, visible) {
+  const win = await chrome.windows.create(
+    visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
+  )
   const tab = win.tabs[0]
   const { screenJobs = {} } = await chrome.storage.local.get('screenJobs')
   for (const [id, j] of Object.entries(screenJobs)) if (Date.now() - j.at > 10 * 60_000) delete screenJobs[id]
-  screenJobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now() }
+  screenJobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
   await chrome.storage.local.set({ screenJobs })
   let line = null
   const t0 = Date.now()
