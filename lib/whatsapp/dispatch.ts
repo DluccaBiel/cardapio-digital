@@ -19,6 +19,21 @@ const MIN_GAP_MS = 20_000
 const STALE_SENDING_MS = 10 * 60_000
 const CAPTION_MAX = 1000
 
+/**
+ * Conectado? Se a sessão caiu (o celular continua com o aparelho vinculado), pede à Evolution para religar com a
+ * sessão salva — sem QR — e espera até ~12 s. Se a Evolution devolver QR, o vínculo foi perdido: não envia.
+ */
+export async function ensureOpen(name: string): Promise<boolean> {
+  if ((await evo.connectionState(name)) === 'open') return true
+  const r = await evo.connect(name)
+  if (r.state === 'open') return true
+  for (let i = 0; i < 6; i++) {
+    await sleep(2000)
+    if ((await evo.connectionState(name)) === 'open') return true
+  }
+  return false
+}
+
 export type TickResult = { connected: boolean; schedules: number; sent: number; errors: string[] }
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
@@ -218,7 +233,7 @@ export async function whatsappTick(db: SupabaseClient, ws: string, deadline: num
   if (!evo.evolutionConfig()) return out
   const name = evo.instanceName(ws)
   try {
-    out.connected = (await evo.connectionState(name)) === 'open'
+    out.connected = await ensureOpen(name)
   } catch (e) {
     out.errors.push(e instanceof Error ? e.message : 'Servidor do WhatsApp indisponível.')
     return out
