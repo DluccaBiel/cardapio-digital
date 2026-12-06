@@ -2,11 +2,12 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   approvePixAction,
   cancelPixAction,
   pastePixAction,
+  pixAssistAction,
   pixTickAction,
   requestPixAction,
   retryPixAction,
@@ -15,8 +16,9 @@ import {
   sendTestAction,
   setAmountAction,
 } from '@/app/a/[ws]/abastecimento-pix/actions'
-import { cn, Modal, Toast } from '@/components/hub/ui'
+import { cn, Modal } from '@/components/hub/ui'
 import { formatBRL } from '@/lib/format'
+import { extensionOnline, pixInsights, type Insight } from '@/lib/pix/assistant'
 import { pixMessage, type PixRule } from '@/lib/pix/rules'
 import type { PixAccount } from '@/lib/pix/service'
 
@@ -38,18 +40,34 @@ export type TopupView = {
   sentAt: string | null
   error: string | null
   updatedAt: string
+  createdAt: string
+  approvedAt: string | null
 }
 
-const box = 'rounded-[10px] border border-[#222225] bg-[#111113]'
-const input = 'h-9 rounded-[6px] border border-[#2A2A2E] bg-[#0B0B0C] px-2.5 text-[13px] text-[#ECE9E3] outline-none focus:border-[#D7141F] disabled:opacity-50'
-const ghost = 'h-9 rounded-[6px] border border-[#2A2A2E] bg-transparent px-3 text-[12px] font-semibold text-[#ECE9E3] hover:border-[#D7141F] disabled:opacity-40'
-const primary = 'h-10 rounded-[6px] border-0 bg-[#D7141F] px-4 text-[13px] font-bold text-white hover:bg-[#B5121B] disabled:opacity-40'
+export type PixLive = { extensionSeenAt: string | null; whatsappOk: boolean | null; whatsappCheckedAt: string | null; aiReady: boolean }
+
+const box = 'rounded-[12px] border border-[#222225] bg-[linear-gradient(180deg,#131316_0%,#0F0F11_100%)]'
+const input = 'h-10 rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-2.5 text-[14px] text-[#ECE9E3] outline-none focus:border-[#D7141F] disabled:opacity-50 md:h-9 md:text-[13px]'
+const ghost = 'h-10 rounded-[8px] border border-[#2A2A2E] bg-transparent px-3 text-[12px] font-semibold text-[#ECE9E3] hover:border-[#D7141F] disabled:opacity-40 md:h-9'
+const primary = 'h-11 rounded-[8px] border-0 bg-[#D7141F] px-4 text-[13px] font-bold text-white shadow-[0_0_18px_-6px_#D7141F] hover:bg-[#B5121B] disabled:opacity-40 disabled:shadow-none md:h-10'
+const mono = 'font-mono text-[10px] uppercase tracking-[0.12em]'
 const ORIGIN: Record<string, string> = { saldo: 'Saldo baixo', diario: 'Diário', manual: 'Gerado na Meta' }
+const TONE: Record<Insight['tone'], string> = { danger: 'text-[#FF5A64]', warn: 'text-[#FBBF24]', info: 'text-[#60A5FA]', ok: 'text-[#34D399]' }
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
+const ago = (iso: string | null, now: number) => {
+  if (!iso) return 'nunca'
+  const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000))
+  return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 48 * 60 ? `há ${Math.round(m / 60)} h` : `há ${Math.round(m / 1440)} dias`
+}
 const parseMoney = (s: string): number => Number(s.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
 const showMoney = (n: number) => n.toFixed(2).replace('.', ',')
+/** Mesma tela de cobrança que a extensão abre (no celular pode abrir o app do Facebook). */
+const metaBillingUrl = (id: string) => `https://adsmanager.facebook.com/adsmanager/billing_hub/accounts/details?asset_id=${id}&act=${id}&payment_account_id=${id}`
 
-export function PixScreen({ ws, error, accounts, open, history, config, testGroups }: {
+type Job = { label: string; done: number; total: number; started: number; detail?: string }
+type Result = { ok: boolean; error?: string }
+
+export function PixScreen({ ws, error, accounts, open, history, config, testGroups, live }: {
   ws: string
   error: string | null
   accounts: PixAccount[]
@@ -57,34 +75,80 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   history: TopupView[]
   config: { message: string; testGroupJid: string | null }
   testGroups: { jid: string; name: string }[]
+  live: PixLive
 }) {
   const router = useRouter()
-  const [busy, setBusy] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [job, setJob] = useState<Job | null>(null)
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
   const [amounts, setAmounts] = useState<Record<string, string>>({})
   const [picked, setPicked] = useState<Record<string, boolean>>({})
   const [ok, setOk] = useState<Record<string, boolean>>({})
   const [rule, setRule] = useState<PixAccount | null>(null)
-  const [paste, setPaste] = useState(false)
+  const [paste, setPaste] = useState<{ accountId: string; amount: string } | null>(null)
+  const [genId, setGenId] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<TopupView[] | null>(null)
   const [cfg, setCfg] = useState(config)
-  const flash = (m: string) => {
-    setToast(m)
-    window.setTimeout(() => setToast(null), 6000)
+  const [waLive, setWaLive] = useState<boolean | null>(live.whatsappOk)
+  const [ai, setAi] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const busy = job !== null
+  const noteTimer = useRef<number>()
+
+  useEffect(() => setWaLive(live.whatsappOk), [live.whatsappOk])
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const say = (text: string, bad = false) => {
+    setNote({ text, bad })
+    window.clearTimeout(noteTimer.current)
+    noteTimer.current = window.setTimeout(() => setNote(null), 9000)
   }
-  async function run<T extends { ok: boolean; error?: string }>(fn: () => Promise<T>, done: (r: T) => string | void) {
-    setBusy(true)
+
+  /** Faz uma ação por item, mostrando "i de N · %". Para no primeiro erro de sessão. */
+  async function batch<I, T extends Result>(label: string, items: I[], fn: (i: I) => Promise<T>, nameOf: (i: I) => string): Promise<{ done: number; errors: string[]; results: T[] }> {
+    const errors: string[] = []
+    const results: T[] = []
+    let done = 0
+    setJob({ label, done: 0, total: items.length, started: Date.now() })
+    try {
+      for (const [n, it] of items.entries()) {
+        setJob({ label, done: n, total: items.length, started: Date.now(), detail: nameOf(it) })
+        try {
+          const r = await fn(it)
+          results.push(r)
+          if (r.ok) done += 1
+          else errors.push(r.error ?? `${nameOf(it)}: não consegui.`)
+          if (!r.ok && /Sess[aã]o expirada|Somente dono/.test(r.error ?? '')) break
+        } catch {
+          errors.push(`${nameOf(it)}: sem resposta do servidor.`)
+        }
+      }
+      setJob({ label, done: items.length, total: items.length, started: Date.now(), detail: 'Concluído' })
+      await new Promise((r) => setTimeout(r, 500))
+    } finally {
+      setJob(null)
+      router.refresh()
+    }
+    return { done, errors, results }
+  }
+
+  /** Ação única: barra sobe até ~90% enquanto espera e fecha em 100%. */
+  async function run<T extends Result>(label: string, fn: () => Promise<T>, onDone: (r: T) => string | void) {
+    setJob({ label, done: 0, total: 1, started: Date.now() })
     try {
       const r = await fn()
-      const m = r.ok ? done(r) : r.error ?? 'Não consegui concluir.'
-      if (m) flash(m)
+      setJob({ label, done: 1, total: 1, started: Date.now() })
+      const m = r.ok ? onDone(r) : r.error ?? 'Não consegui concluir.'
+      if (m) say(m, !r.ok)
       router.refresh()
       return r.ok
     } catch {
-      flash('Sem resposta do servidor. Atualize a página antes de tentar de novo.')
+      say('Sem resposta do servidor. Atualize a página antes de tentar de novo.', true)
       return false
     } finally {
-      setBusy(false)
+      setJob(null)
     }
   }
 
@@ -93,6 +157,14 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   const sending = open.filter((t) => t.status === 'agendado' || t.status === 'enviando')
   const failed = open.filter((t) => t.status === 'falhou')
   const busyAccounts = useMemo(() => new Set(open.filter((t) => t.status !== 'falhou').map((t) => t.accountId)), [open])
+  const extOn = extensionOnline(live.extensionSeenAt, now)
+  // Sempre o pedido ATUAL (valor pode ter mudado); se já chegou ou foi cancelado, o modal fecha.
+  const gen = genId ? waiting.find((t) => t.id === genId) ?? null : null
+  const modalError = note?.bad ? note.text : null
+
+  // Lote de envio = o que está saindo + o que já saiu desde a aprovação mais antiga desse lote.
+  const since = sending.map((t) => t.approvedAt ?? t.updatedAt).sort()[0]
+  const sentInBatch = since ? history.filter((t) => t.status === 'enviado' && t.sentAt && t.sentAt >= since).length : 0
 
   // Enquanto houver envio aprovado, a tela aberta faz o trabalho; senão só procura Pix novos.
   const hasSending = sending.length > 0
@@ -101,7 +173,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
     const tick = async () => {
       if (hasSending) {
         const r = await pixTickAction(ws).catch(() => null)
-        if (alive && r?.ok && !r.connected) flash('O WhatsApp não está conectado. Conecte em Relatórios.')
+        if (alive && r?.ok) setWaLive(r.connected)
       }
       if (alive && !document.hidden) router.refresh()
     }
@@ -115,43 +187,138 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   }, [hasSending, ws])
 
   const amountOf = (a: PixAccount) => amounts[a.id] ?? (a.suggestion.amount > 0 ? showMoney(a.suggestion.amount) : '')
-  const selected = accounts.filter((a) => (picked[a.id] ?? a.suggestion.due) && !a.problem && !busyAccounts.has(a.id) && parseMoney(amountOf(a)) >= 1)
+  const isPicked = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id) && (picked[a.id] ?? a.suggestion.due)
+  const selected = accounts.filter((a) => isPicked(a) && parseMoney(amountOf(a)) >= 1)
   const toSend = ready.filter((t) => ok[t.id] ?? true)
   const total = (l: { amount: number }[]) => l.reduce((s, x) => s + x.amount, 0)
   const oldest = accounts.map((a) => a.syncedAt).filter(Boolean).sort()[0] as string | undefined
-  const stale = oldest ? Date.now() - Date.parse(oldest) > 3 * 3_600_000 : false
+  const stale = oldest ? now - Date.parse(oldest) > 3 * 3_600_000 : false
+
+  const insights = pixInsights({
+    now,
+    extensionSeenAt: live.extensionSeenAt,
+    whatsappOk: waLive,
+    stale,
+    accounts: accounts.map((a) => ({ clientName: a.clientName ?? a.name, due: a.suggestion.due, daysLeft: a.suggestion.daysLeft, amount: a.suggestion.amount, problem: a.problem, busy: busyAccounts.has(a.id) })),
+    waiting: waiting.map((t) => ({ clientName: t.clientName, createdAt: t.createdAt })),
+    ready: ready.map((t) => ({ clientName: t.clientName, expiresAt: t.expiresAt })),
+    sending: sending.length,
+    failed: failed.length,
+  })
+
+  const requestSelected = async () => {
+    const list = selected.map((a) => ({ a, amount: parseMoney(amountOf(a)) }))
+    const r = await batch('Criando pedidos de Pix', list, (x) => requestPixAction(ws, [{ accountId: x.a.id, amount: x.amount }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (x) => x.a.clientName ?? x.a.name)
+    setPicked({})
+    say(`${r.done} pedido(s) criado(s).${r.errors.length ? ` ${r.errors[0]}` : extOn ? ' A extensão já vai gerar na Meta.' : ' Gere pelo celular ou abra o Chrome do computador.'}`, r.errors.length > 0)
+  }
+
+  const approve = async (list: TopupView[]) => {
+    const r = await batch('Liberando para envio', list, (t) => approvePixAction(ws, [{ id: t.id, updatedAt: t.updatedAt, amount: t.amount, groupJid: t.groupJid, clientId: t.clientId }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (t) => t.clientName)
+    setConfirm(null)
+    say(`${r.done} liberado(s) para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ' Sai um a cada ~20 s — deixe esta tela aberta.'}`, r.errors.length > 0)
+  }
+
+  // Status de agora (barra de baixo): ação do usuário > envio em andamento > extensão gerando > em dia.
+  const status: { label: string; pct: number | null; detail?: string; tone: Insight['tone'] } = job
+    ? { label: job.label, pct: null, detail: job.total > 1 ? `${Math.min(job.done + 1, job.total)} de ${job.total}${job.detail ? ` · ${job.detail}` : ''}` : job.detail, tone: 'info' }
+    : hasSending
+      ? { label: `Enviando no WhatsApp · ${sentInBatch} de ${sentInBatch + sending.length}`, pct: Math.round((sentInBatch / (sentInBatch + sending.length)) * 100), detail: waLive === false ? 'WhatsApp desconectado — conecte em Relatórios' : 'Sai um a cada ~20 s. Deixe esta tela aberta.', tone: waLive === false ? 'danger' : 'info' }
+      : waiting.length && extOn
+        ? { label: `Extensão gerando ${waiting.length} Pix na Meta`, pct: null, detail: 'Chegam aqui sozinhos. Nada é enviado sem o seu OK.', tone: 'info' }
+        : waiting.length
+          ? { label: `${waiting.length} esperando o Pix da Meta`, pct: 0, detail: 'Extensão parada. Use "Gerar pelo celular" ou abra o Chrome do computador.', tone: 'warn' }
+          : ready.length
+            ? { label: `${ready.length} pronto(s) para conferir`, pct: 100, detail: 'Confira e envie quando quiser.', tone: 'ok' }
+            : { label: 'Tudo em dia', pct: 100, tone: 'ok' }
+
+  const mobileCta = toSend.length
+    ? { text: `Conferir e enviar ${toSend.length} · ${formatBRL(total(toSend))}`, go: () => setConfirm(toSend) }
+    : selected.length
+      ? { text: `Pedir Pix de ${selected.length} · ${formatBRL(selected.reduce((s, a) => s + parseMoney(amountOf(a)), 0))}`, go: requestSelected }
+      : null
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] px-4 pb-14 pt-6 sm:px-6 md:px-[30px]">
+    <div className="mx-auto w-full max-w-[1500px] px-3 pt-5 sm:px-6 md:px-[30px] md:pt-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="uc-title text-[32px] text-[#F7F5F1] md:text-[40px]">Abastecimento PIX</h1>
-          <p className="mt-1 text-[13px] text-[#8E8A86]">Nada é enviado sem o seu OK. Antes de enviar, o sistema confere conta, cliente, grupo, valor e validade.</p>
+          <p className={cn(mono, 'text-[#D7141F]')}>Central de abastecimento</p>
+          <h1 className="uc-title text-[28px] text-[#F7F5F1] md:text-[40px]">Abastecimento PIX</h1>
+          <p className="mt-1 max-w-[680px] text-[13px] text-[#8E8A86]">Nada é enviado sem o seu OK. Antes de enviar, o sistema confere conta, cliente, grupo, valor e validade.</p>
         </div>
-        <button type="button" className={ghost} onClick={() => setPaste(true)}>Colar um Pix</button>
+        <button type="button" className={ghost} onClick={() => { setNote(null); setPaste({ accountId: '', amount: '' }) }}>Colar um Pix</button>
       </div>
       {error && <p role="alert" className="mt-4 rounded-[8px] border border-[#D7141F]/40 bg-[#D7141F]/10 p-3 text-[13px] text-[#FFB199]">{error}</p>}
 
-      <section className={cn(box, 'mt-5 p-4', ready.length > 0 && 'border-[#34D399]/50')}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[16px] font-bold text-[#F7F5F1]">1. Prontos para enviar ({ready.length})</h2>
-          <button type="button" className={primary} disabled={busy || !toSend.length} onClick={() => setConfirm(toSend)}>
+      {/* Painel de status */}
+      <div className="mt-5 grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
+        <Tile label="Extensão" value={extOn ? 'Ativa' : 'Parada'} sub={`Vista ${ago(live.extensionSeenAt, now)}`} lamp={extOn ? 'ok' : waiting.length ? 'risk' : 'off'} />
+        <Tile label="WhatsApp" value={waLive === null ? 'Sem conexão' : waLive ? 'Conectado' : 'Desconectado'} sub={waLive ? 'Pronto para enviar' : 'Conecte em Relatórios'} lamp={waLive ? 'ok' : 'risk'} href={waLive ? undefined : `/a/${ws}/relatorios`} />
+        <Tile label="Na Meta" value={String(waiting.length)} sub={waiting.length ? formatBRL(total(waiting)) : 'Nenhum pedido'} lamp={waiting.length ? (extOn ? 'ok' : 'risk') : 'off'} />
+        <Tile label="Prontos · saindo" value={`${ready.length} · ${sending.length}`} sub={ready.length + sending.length ? formatBRL(total([...ready, ...sending])) : 'Nada na fila'} lamp={failed.length ? 'risk' : ready.length + sending.length ? 'ok' : 'off'} />
+      </div>
+
+      {/* Etapas */}
+      <ol className="mt-3 grid list-none grid-cols-3 gap-1.5 p-0 text-center md:gap-3">
+        {[
+          { n: 1, t: 'Pedir', c: selected.length ? `${selected.length} marcada(s)` : `${accounts.length} conta(s)`, href: '#contas', on: selected.length > 0 },
+          { n: 2, t: 'Meta gera', c: `${waiting.length} esperando`, href: '#meta', on: waiting.length > 0 },
+          { n: 3, t: 'Conferir e enviar', c: `${ready.length} pronto(s)`, href: '#prontos', on: ready.length + sending.length > 0 },
+        ].map((s) => (
+          <li key={s.n}>
+            <a href={s.href} className={cn('block rounded-[10px] border px-2 py-2 no-underline transition-colors md:py-2.5', s.on ? 'border-[#D7141F]/60 bg-[#D7141F]/10' : 'border-[#222225] bg-[#0F0F11] hover:border-[#2F2F33]')}>
+              <span className={cn(mono, s.on ? 'text-[#FF8A90]' : 'text-[#6F6B66]')}>Etapa {s.n}</span>
+              <b className="block text-[12px] text-[#F7F5F1] md:text-[14px]">{s.t}</b>
+              <span className="block text-[11px] text-[#8E8A86]">{s.c}</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+
+      {/* Assistente */}
+      <section className={cn(box, 'relative mt-4 overflow-hidden p-4')}>
+        <div className="pointer-events-none absolute -right-16 -top-16 h-40 w-40 rounded-full bg-[#D7141F]/10 blur-3xl" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[15px] font-bold text-[#F7F5F1]"><span aria-hidden className="text-[#D7141F]">✦</span> Assistente</h2>
+          {live.aiReady && (
+            <button type="button" className={ghost} disabled={busy} onClick={() => run('A IA está analisando as contas', () => pixAssistAction(ws), (r) => { if (r.ok) setAi(r.text) })}>
+              {ai ? 'Analisar de novo' : 'Pedir análise da IA'}
+            </button>
+          )}
+        </div>
+        {ai && <div className="mt-3 whitespace-pre-line rounded-[8px] border border-[#D7141F]/30 bg-[#D7141F]/5 p-3 text-[13px] leading-relaxed text-[#ECE9E3]">{ai}</div>}
+        <ul className="m-0 mt-3 list-none space-y-1.5 p-0">
+          {insights.map((i, n) => (
+            <li key={n} className="flex items-start gap-2.5 text-[13px] text-[#D8D4CD]">
+              <span className={cn('uc-lamp mt-[6px]', TONE[i.tone], i.tone === 'danger' ? 'uc-lamp-blink' : i.tone === 'ok' ? 'uc-lamp-soft' : '')} />
+              <span>{i.text}</span>
+            </li>
+          ))}
+        </ul>
+        {!live.aiReady && <p className="mt-2 text-[11px] text-[#6F6B66]">Dicas automáticas pelas regras. Para a análise escrita da IA, cadastre ANTHROPIC_API_KEY na Vercel.</p>}
+      </section>
+
+      {/* 3. Prontos */}
+      <section id="prontos" className={cn(box, 'mt-4 scroll-mt-4 p-4', ready.length > 0 && 'border-[#34D399]/50')}>
+        <Head n={3} title="Conferir e enviar" count={ready.length}>
+          <button type="button" className={cn(primary, 'hidden md:block')} disabled={busy || !toSend.length} onClick={() => setConfirm(toSend)}>
             Conferir e enviar {toSend.length} · {formatBRL(total(toSend))}
           </button>
-        </div>
+        </Head>
         {ready.length === 0 ? (
           <p className="mt-2 text-[13px] text-[#8E8A86]">Os Pix gerados na Meta aparecem aqui para você conferir.</p>
         ) : (
           <List
             items={ready}
-            left={(t) => <input type="checkbox" aria-label={`Enviar ${t.clientName}`} checked={ok[t.id] ?? true} onChange={(e) => setOk({ ...ok, [t.id]: e.target.checked })} />}
-            right={(t) => <button type="button" className={ghost} disabled={busy} onClick={() => run(() => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>}
+            now={now}
+            left={(t) => <input type="checkbox" className="h-5 w-5 accent-[#D7141F]" aria-label={`Enviar ${t.clientName}`} checked={ok[t.id] ?? true} onChange={(e) => setOk({ ...ok, [t.id]: e.target.checked })} />}
+            right={(t) => <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>}
           />
         )}
         {sending.length > 0 && (
           <div className="mt-4 border-t border-[#222225] pt-3">
-            <p className="text-[13px] font-bold text-[#FCD34D]">Enviando {sending.length}. Deixe esta tela aberta: sai um a cada 20 segundos.</p>
-            <List items={sending} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(() => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
+            <p className="text-[13px] font-bold text-[#FCD34D]">Saindo agora ({sending.length}). Deixe esta tela aberta: sai um a cada ~20 segundos.</p>
+            <List items={sending} now={now} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
           </div>
         )}
         {failed.length > 0 && (
@@ -159,10 +326,11 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             <p className="text-[13px] font-bold text-[#FF8A90]">Não enviados ({failed.length})</p>
             <List
               items={failed}
+              now={now}
               right={(t) => (
                 <span className="flex gap-2">
-                  <button type="button" className={ghost} disabled={busy} onClick={() => run(() => retryPixAction(ws, t.id), () => 'Voltou para conferência. Antes de enviar, veja no grupo se ele já chegou.')}>Conferir de novo</button>
-                  <button type="button" className={ghost} disabled={busy} onClick={() => run(() => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>
+                  <button type="button" className={ghost} disabled={busy} onClick={() => run(`Voltando ${t.clientName} para conferência`, () => retryPixAction(ws, t.id), () => 'Voltou para conferência. Antes de enviar, veja no grupo se ele já chegou.')}>Conferir de novo</button>
+                  <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>
                 </span>
               )}
             />
@@ -170,50 +338,75 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         )}
       </section>
 
-      <section className={cn(box, 'mt-4 p-4')}>
-        <h2 className="text-[16px] font-bold text-[#F7F5F1]">2. Esperando o Pix da Meta ({waiting.length})</h2>
+      {/* 2. Meta */}
+      <section id="meta" className={cn(box, 'mt-4 scroll-mt-4 p-4')}>
+        <Head n={2} title="Esperando o Pix da Meta" count={waiting.length}>
+          {waiting.length > 0 && <span className={cn('flex items-center gap-2 text-[12px]', extOn ? 'text-[#6EE7B7]' : 'text-[#FCD34D]')}><span className={cn('uc-lamp', extOn ? 'uc-lamp-soft' : 'uc-lamp-blink')} />{extOn ? 'Extensão gerando sozinha' : 'Extensão parada — gere pelo celular'}</span>}
+        </Head>
         {waiting.length === 0 ? (
           <p className="mt-2 text-[13px] text-[#8E8A86]">Nenhum pedido aberto.</p>
         ) : (
-          <List
-            items={waiting}
-            amount={(t) => <AmountEdit key={`${t.id}-${t.amount}`} value={t.amount} disabled={busy} onSave={(v) => run(() => setAmountAction(ws, t.id, v), () => 'Valor alterado.')} />}
-            right={(t) => <button type="button" className={ghost} disabled={busy} onClick={() => run(() => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>}
-          />
+          <>
+            {extOn && <div className="uc-progress-indet mt-3 h-[3px] rounded-full bg-[#1A1A1D]" aria-hidden />}
+            <List
+              items={waiting}
+              now={now}
+              amount={(t) => <AmountEdit key={`${t.id}-${t.amount}`} value={t.amount} disabled={busy} onSave={(v) => run(`Mudando o valor de ${t.clientName}`, () => setAmountAction(ws, t.id, v), () => 'Valor alterado.')} />}
+              right={(t) => (
+                <span className="flex flex-wrap gap-2">
+                  <button type="button" className={cn(ghost, 'border-[#D7141F]/60 text-[#FFD9DB]')} disabled={busy} onClick={() => { setNote(null); setGenId(t.id) }}>Gerar pelo celular</button>
+                  <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>
+                </span>
+              )}
+            />
+          </>
         )}
       </section>
 
-      <section className={cn(box, 'mt-4 p-4')}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-[16px] font-bold text-[#F7F5F1]">3. Contas Pix ({accounts.length})</h2>
-            <p className="mt-1 text-[12px] text-[#8E8A86]">As com saldo baixo já vêm marcadas. Você pode mudar o valor.</p>
-          </div>
-          <button
-            type="button"
-            className={primary}
-            disabled={busy || !selected.length}
-            onClick={() =>
-              run(
-                () => requestPixAction(ws, selected.map((a) => ({ accountId: a.id, amount: parseMoney(amountOf(a)) }))),
-                (r) => {
-                  if (!r.ok) return
-                  setPicked({})
-                  return `${r.created} pedido(s) criado(s).${r.errors.length ? ` ${r.errors[0]}` : ''}`
-                },
-              )
-            }
-          >
+      {/* 1. Contas */}
+      <section id="contas" className={cn(box, 'mt-4 scroll-mt-4 p-4')}>
+        <Head n={1} title="Contas Pix" count={accounts.length} sub="As com saldo baixo já vêm marcadas. Você pode mudar o valor.">
+          <button type="button" className={cn(primary, 'hidden md:block')} disabled={busy || !selected.length} onClick={requestSelected}>
             Pedir Pix de {selected.length} · {formatBRL(selected.reduce((s, a) => s + parseMoney(amountOf(a)), 0))}
           </button>
-        </div>
+        </Head>
         {stale && <p className="mt-3 rounded-[8px] border border-[#FBBF24]/40 bg-[#FBBF24]/10 p-3 text-[13px] text-[#FCD34D]">Alguns saldos foram lidos há mais de 3 horas ({when(oldest!)}). Clique em Sincronizar no topo antes de pedir.</p>}
-        <div className="mt-3 overflow-x-auto">
+
+        {/* Celular: cartões */}
+        <ul className="m-0 mt-3 list-none space-y-2 p-0 md:hidden">
+          {accounts.map((a) => {
+            const locked = Boolean(a.problem) || busyAccounts.has(a.id)
+            return (
+              <li key={a.id} className={cn('rounded-[10px] border bg-[#0B0B0C] p-3', isPicked(a) ? 'border-[#D7141F]/60' : 'border-[#222225]')}>
+                <div className="flex items-start gap-3">
+                  <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[#D7141F]" aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} />
+                  <div className="min-w-0 flex-1">
+                    <b className="block truncate text-[14px] text-[#F7F5F1]">{a.clientName ?? a.name}</b>
+                    <span className="block truncate text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span>
+                  </div>
+                  <DaysBadge a={a} />
+                </div>
+                {a.problem ? (
+                  <p className="mt-2 text-[12px] text-[#FF8A90]">{a.problem}. <Link href={`/a/${ws}/relatorios`} className="underline">Corrigir</Link></p>
+                ) : (
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <span className="flex-1 text-[12px] text-[#AFAAA3]">{a.prepaid ? `Saldo ${formatBRL(a.balance)}` : 'Pós-paga'}{busyAccounts.has(a.id) ? ' · pedido aberto' : ''}</span>
+                    <input inputMode="decimal" aria-label={`Valor de ${a.clientName ?? a.name}`} className={cn(input, 'w-24 text-right')} disabled={locked} value={amountOf(a)} onChange={(e) => setAmounts({ ...amounts, [a.id]: e.target.value })} />
+                    <button type="button" className={ghost} onClick={() => setRule(a)}>Regra</button>
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+
+        {/* Computador: tabela */}
+        <div className="mt-3 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[1020px] border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-[#222225] font-mono text-[10px] uppercase tracking-[0.08em] text-[#8E8A86]">
+              <tr className={cn(mono, 'border-b border-[#222225] text-[#8E8A86]')}>
                 {['', 'Cliente e conta', 'Grupo', 'Saldo', 'Dura', 'Valor', 'Regra', ''].map((h, i) => (
-                  <th key={i} className="px-3 py-2.5">{h}</th>
+                  <th key={i} className="px-3 py-2.5 font-normal">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -221,14 +414,14 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
               {accounts.map((a) => {
                 const locked = Boolean(a.problem) || busyAccounts.has(a.id)
                 return (
-                  <tr key={a.id} className="border-b border-[#1A1A1D] last:border-0">
-                    <td className="px-3 py-2.5"><input type="checkbox" aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={!locked && (picked[a.id] ?? a.suggestion.due)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} /></td>
+                  <tr key={a.id} className={cn('border-b border-[#1A1A1D] last:border-0', isPicked(a) && 'bg-[#D7141F]/[0.04]')}>
+                    <td className="px-3 py-2.5"><input type="checkbox" className="h-4 w-4 accent-[#D7141F]" aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} /></td>
                     <td className="px-3 py-2.5"><b className="block text-[#F7F5F1]">{a.clientName ?? a.name}</b><span className="text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span></td>
                     <td className="px-3 py-2.5">{a.problem ? <span className="text-[#FF8A90]">{a.problem}. <Link href={`/a/${ws}/relatorios`} className="underline">Corrigir</Link></span> : a.groupName}</td>
                     <td className="px-3 py-2.5 tabular-nums">{a.prepaid ? formatBRL(a.balance) : 'Pós-paga'}</td>
-                    <td className={cn('px-3 py-2.5 tabular-nums', a.suggestion.due && 'font-bold text-[#FF6A3D]')}>{a.suggestion.daysLeft === null ? '—' : `${Math.floor(a.suggestion.daysLeft)} dia(s)`}</td>
+                    <td className="px-3 py-2.5"><DaysBadge a={a} /></td>
                     <td className="px-3 py-2.5"><input inputMode="decimal" aria-label={`Valor de ${a.clientName ?? a.name}`} className={cn(input, 'w-24')} disabled={locked} value={amountOf(a)} onChange={(e) => setAmounts({ ...amounts, [a.id]: e.target.value })} /></td>
-                    <td className="px-3 py-2.5 text-[12px] text-[#AFAAA3]">{busyAccounts.has(a.id) ? 'Pedido aberto' : !a.rule.active ? 'Desligada' : a.rule.dailyEnabled ? `Todo dia ${formatBRL(a.rule.dailyAmount ?? 0)}` : a.rule.fixedAmount ? `Fixo ${formatBRL(a.rule.fixedAmount)}` : `Completa ${a.rule.targetDays} dias`}</td>
+                    <td className="px-3 py-2.5 text-[12px] text-[#AFAAA3]">{busyAccounts.has(a.id) ? 'Pedido aberto' : ruleText(a.rule)}</td>
                     <td className="px-3 py-2.5 text-right"><button type="button" className={ghost} onClick={() => setRule(a)}>Editar</button></td>
                   </tr>
                 )
@@ -238,11 +431,11 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         </div>
       </section>
 
-      <section className={cn(box, 'mt-4 p-4')}>
-        <h2 className="text-[16px] font-bold text-[#F7F5F1]">Mensagem e teste</h2>
+      <details className={cn(box, 'group mt-4 p-4')}>
+        <summary className="cursor-pointer list-none text-[15px] font-bold text-[#F7F5F1]">Mensagem e teste <span className="text-[#6F6B66] group-open:hidden">▸</span><span className="hidden text-[#6F6B66] group-open:inline">▾</span></summary>
         <label className="mt-3 block text-[12px] text-[#AFAAA3]">
           Mensagem ({'{saudacao}'} vira Bom dia, Boa tarde ou Boa noite)
-          <textarea value={cfg.message} maxLength={1000} onChange={(e) => setCfg({ ...cfg, message: e.target.value })} className="mt-1 block min-h-[70px] w-full rounded-[6px] border border-[#2A2A2E] bg-[#0B0B0C] p-2.5 text-[13px] text-[#ECE9E3]" />
+          <textarea value={cfg.message} maxLength={1000} onChange={(e) => setCfg({ ...cfg, message: e.target.value })} className="mt-1 block min-h-[70px] w-full rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] p-2.5 text-[13px] text-[#ECE9E3]" />
         </label>
         <p className="mt-1 text-[12px] text-[#8E8A86]" suppressHydrationWarning>Agora sairia: {pixMessage(cfg.message)}</p>
         <label className="mt-3 block text-[12px] text-[#AFAAA3]">
@@ -253,20 +446,31 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
           </select>
         </label>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" className={primary} disabled={busy} onClick={() => run(() => saveConfigAction(ws, cfg), () => 'Salvo.')}>Salvar</button>
-          <button type="button" className={ghost} disabled={busy || !config.testGroupJid} onClick={() => run(() => sendTestAction(ws), (r) => (r.ok ? `Teste enviado para o grupo ${r.group}.` : undefined))}>Enviar teste (QR falso)</button>
+          <button type="button" className={primary} disabled={busy} onClick={() => run('Salvando a mensagem', () => saveConfigAction(ws, cfg), () => 'Salvo.')}>Salvar</button>
+          <button type="button" className={ghost} disabled={busy || !config.testGroupJid} onClick={() => run('Enviando teste no grupo', () => sendTestAction(ws), (r) => (r.ok ? `Teste enviado para o grupo ${r.group}.` : undefined))}>Enviar teste (QR falso)</button>
         </div>
-      </section>
+      </details>
 
-      <section className={cn(box, 'mt-4 p-4')}>
-        <h2 className="text-[16px] font-bold text-[#F7F5F1]">Histórico</h2>
-        {history.length === 0 ? <p className="mt-2 text-[13px] text-[#8E8A86]">Nada enviado ainda.</p> : <List items={history} right={(t) => <span className={t.status === 'enviado' ? 'text-[#34D399]' : 'text-[#8E8A86]'}>{t.status === 'enviado' ? `Enviado ${when(t.sentAt)}` : 'Cancelado'}</span>} />}
-      </section>
+      <details className={cn(box, 'group mt-4 p-4')}>
+        <summary className="cursor-pointer list-none text-[15px] font-bold text-[#F7F5F1]">Histórico ({history.length}) <span className="text-[#6F6B66] group-open:hidden">▸</span><span className="hidden text-[#6F6B66] group-open:inline">▾</span></summary>
+        {history.length === 0 ? <p className="mt-2 text-[13px] text-[#8E8A86]">Nada enviado ainda.</p> : <List items={history} now={now} right={(t) => <span className={t.status === 'enviado' ? 'text-[12px] text-[#34D399]' : 'text-[12px] text-[#8E8A86]'}>{t.status === 'enviado' ? `Enviado ${when(t.sentAt)}` : 'Cancelado'}</span>} />}
+      </details>
 
-      {rule && <RuleModal acc={rule} busy={busy} onClose={() => setRule(null)} onSave={async (r) => { if (await run(() => saveRuleAction(ws, { accountId: rule.id, ...r }), () => 'Regra salva.')) setRule(null) }} />}
-      {paste && <PasteModal busy={busy} onClose={() => setPaste(false)} onSave={async (v) => { if (await run(() => pastePixAction(ws, v), (r) => (r.ok ? `Pix guardado para ${r.clientName}. Confira antes de enviar.` : undefined))) setPaste(false) }} />}
+      {/* Barra de status: sempre mostra o que está acontecendo (e o botão principal no celular). */}
+      <div className="sticky bottom-0 z-30 -mx-3 mt-6 border-t border-[#222225] bg-[#0B0B0C]/95 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:-mx-6 sm:px-6 md:-mx-[30px] md:px-[30px]">
+        <Activity job={job} status={status} note={note} />
+        {mobileCta && (
+          <button type="button" className={cn(primary, 'mt-2.5 w-full md:hidden')} disabled={busy} onClick={mobileCta.go}>
+            {mobileCta.text}
+          </button>
+        )}
+      </div>
+
+      {rule && <RuleModal acc={rule} busy={busy} onClose={() => setRule(null)} onSave={async (r) => { if (await run('Salvando a regra', () => saveRuleAction(ws, { accountId: rule.id, ...r }), () => 'Regra salva.')) setRule(null) }} />}
+      {paste && <PasteModal start={paste} busy={busy} error={modalError} onClose={() => setPaste(null)} onSave={async (v) => { if (await run('Conferindo e guardando o Pix', () => pastePixAction(ws, v), (r) => (r.ok ? `Pix guardado para ${r.clientName}. Confira antes de enviar.` : undefined))) setPaste(null) }} />}
+      {gen && <GenModal key={`${gen.id}-${gen.amount}`} t={gen} busy={busy} error={modalError} onClose={() => setGenId(null)} onSave={async (code) => { if (await run('Conferindo e guardando o Pix', () => pastePixAction(ws, { accountId: gen.externalId, amount: gen.amount, code }), (r) => (r.ok ? `Pix de ${r.clientName} guardado. Agora é só conferir e enviar.` : undefined))) setGenId(null) }} />}
       {confirm && (
-        <Modal title="Conferir antes de enviar" description="Cada Pix vai para o grupo mostrado. Depois de enviado, não dá para desfazer." onClose={() => setConfirm(null)} width="max-w-2xl">
+        <Modal title="Conferir antes de enviar" description="Cada Pix vai para o grupo mostrado. Depois de enviado, não dá para desfazer." onClose={() => !busy && setConfirm(null)} width="max-w-2xl">
           <ul className="m-0 max-h-[50vh] list-none space-y-2 overflow-y-auto p-0">
             {confirm.map((t) => (
               <li key={t.id} className="rounded-[8px] border border-[#2A2A2E] p-3 text-[13px]">
@@ -276,38 +480,94 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            className={cn(primary, 'mt-4 w-full')}
-            disabled={busy}
-            onClick={() =>
-              run(
-                () => approvePixAction(ws, confirm.map((t) => ({ id: t.id, updatedAt: t.updatedAt, amount: t.amount, groupJid: t.groupJid, clientId: t.clientId }))),
-                (r) => {
-                  setConfirm(null)
-                  if (r.ok) return `${r.approved} liberado(s) para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ''}`
-                },
-              )
-            }
-          >
+          {job && <div className="mt-3"><Activity job={job} status={status} note={null} /></div>}
+          <button type="button" className={cn(primary, 'mt-4 w-full')} disabled={busy} onClick={() => approve(confirm)}>
             OK, enviar {confirm.length} Pix · {formatBRL(total(confirm))}
           </button>
         </Modal>
       )}
-      <Toast message={toast} />
     </div>
   )
 }
 
-function List({ items, left, right, amount }: { items: TopupView[]; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode }) {
+const ruleText = (r: PixRule) => (!r.active ? 'Desligada' : r.dailyEnabled ? `Todo dia ${formatBRL(r.dailyAmount ?? 0)}` : r.fixedAmount ? `Fixo ${formatBRL(r.fixedAmount)}` : `Completa ${r.targetDays} dias`)
+
+function DaysBadge({ a }: { a: PixAccount }) {
+  const d = a.suggestion.daysLeft
+  if (d === null) return <span className="text-[12px] text-[#6F6B66]">—</span>
+  const tone = d < 1 ? 'border-[#FF5A64]/50 bg-[#FF5A64]/10 text-[#FF8A90]' : a.suggestion.due ? 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]' : 'border-[#2A2A2E] text-[#AFAAA3]'
+  return <span className={cn('whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums', tone)}>{d < 1 ? 'acaba hoje' : `${Math.floor(d)} dia(s)`}</span>
+}
+
+function Tile({ label, value, sub, lamp, href }: { label: string; value: string; sub: string; lamp: 'ok' | 'risk' | 'off'; href?: string }) {
+  const body = (
+    <>
+      <span className="flex items-center justify-between">
+        <span className={cn(mono, 'text-[#8E8A86]')}>{label}</span>
+        <span className={cn('uc-lamp', lamp === 'ok' ? 'uc-lamp-soft text-[#34D399]' : lamp === 'risk' ? 'uc-lamp-blink text-[#FF3B47]' : 'text-[#3A3A3F]')} />
+      </span>
+      <b className="mt-1 block text-[18px] leading-tight text-[#F7F5F1] md:text-[22px]">{value}</b>
+      <span className="block truncate text-[11px] text-[#8E8A86]">{sub}</span>
+    </>
+  )
+  const cls = 'block rounded-[10px] border border-[#222225] bg-[#0F0F11] px-3 py-2.5 no-underline'
+  return href ? <Link href={href} className={cn(cls, 'hover:border-[#D7141F]/60')}>{body}</Link> : <div className={cls}>{body}</div>
+}
+
+function Head({ n, title, count, sub, children }: { n: number; title: string; count: number; sub?: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#D7141F]/15 font-mono text-[12px] font-bold leading-none text-[#FF8A90] ring-1 ring-[#D7141F]/60">{n}</span>
+        <div>
+          <h2 className="text-[15px] font-bold text-[#F7F5F1] md:text-[16px]">{title} <span className="text-[#8E8A86]">({count})</span></h2>
+          {sub && <p className="text-[12px] text-[#8E8A86]">{sub}</p>}
+        </div>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** Barra de progresso com porcentagem. Ação única sobe sozinha até ~90% e fecha em 100% ao terminar. */
+function Activity({ job, status, note }: { job: Job | null; status: { label: string; pct: number | null; detail?: string; tone: Insight['tone'] }; note: { text: string; bad: boolean } | null }) {
+  const [t, setT] = useState(0)
+  useEffect(() => {
+    if (!job) return
+    const id = window.setInterval(() => setT(Date.now()), 150)
+    return () => window.clearInterval(id)
+  }, [job])
+  let pct = status.pct
+  if (job) {
+    const step = 1 / job.total
+    const ramp = job.done >= job.total ? 0 : step * 0.9 * (1 - Math.exp(-(Math.max(t, job.started) - job.started) / 1800))
+    pct = Math.min(100, Math.round((job.done / job.total + ramp) * 100))
+  }
+  const color = status.tone === 'danger' ? '#FF3B47' : status.tone === 'warn' ? '#FBBF24' : status.tone === 'ok' ? '#34D399' : '#D7141F'
+  return (
+    <div role="status" aria-live="polite">
+      <div className="flex items-center gap-3">
+        <span className={cn('uc-lamp', job || status.pct === null ? 'uc-lamp-blink' : 'uc-lamp-soft')} style={{ color }} />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[#F7F5F1]">{status.label}{job ? '…' : ''}</span>
+        <span className="font-mono text-[13px] font-bold tabular-nums" style={{ color }}>{pct === null ? '···' : `${pct}%`}</span>
+      </div>
+      <div className={cn('mt-2 h-[5px] overflow-hidden rounded-full bg-[#1A1A1D]', pct === null && 'uc-progress-indet')}>
+        {pct !== null && <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${pct}%`, background: color, boxShadow: `0 0 10px ${color}` }} />}
+      </div>
+      {note ? <p className={cn('mt-1.5 text-[12px]', note.bad ? 'text-[#FF8A90]' : 'text-[#6EE7B7]')}>{note.text}</p> : status.detail ? <p className="mt-1.5 truncate text-[12px] text-[#8E8A86]">{status.detail}</p> : null}
+    </div>
+  )
+}
+
+function List({ items, now, left, right, amount }: { items: TopupView[]; now: number; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode }) {
   return (
     <ul className="m-0 mt-3 list-none space-y-2 p-0">
       {items.map((t) => (
-        <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[8px] border border-[#222225] bg-[#0B0B0C] px-3 py-2.5 text-[13px]">
+        <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-[#222225] bg-[#0B0B0C] px-3 py-2.5 text-[13px]">
           {left?.(t)}
-          <span className="min-w-[200px] flex-1"><b className="block text-[#F7F5F1]">{t.clientName}</b><span className="text-[11px] text-[#8E8A86]">{t.accountName} · {t.externalId}</span></span>
-          <span className="min-w-[180px] flex-1 text-[12px] text-[#AFAAA3]">Grupo: {t.groupName}<span className="block text-[11px] text-[#8E8A86]">{ORIGIN[t.origin]}{t.codeEnd ? ` · código …${t.codeEnd}` : ''}{t.via === 'colado' ? ' · colado à mão' : ''}{t.expiresAt ? ` · vence ${when(t.expiresAt)}` : ''}</span></span>
-          {amount ? amount(t) : <b className="tabular-nums">{formatBRL(t.amount)}</b>}
+          <span className="min-w-[160px] flex-1"><b className="block text-[#F7F5F1]">{t.clientName}</b><span className="text-[11px] text-[#8E8A86]">{t.accountName} · {t.externalId}</span></span>
+          <span className="min-w-[160px] flex-1 text-[12px] text-[#AFAAA3]">Grupo: {t.groupName}<span className="block text-[11px] text-[#8E8A86]">{ORIGIN[t.origin]}{t.status === 'aguardando_pix' ? ` · pedido ${ago(t.createdAt, now)}` : ''}{t.codeEnd ? ` · código …${t.codeEnd}` : ''}{t.via === 'colado' ? ' · colado à mão' : ''}{t.expiresAt ? ` · vence ${when(t.expiresAt)}` : ''}</span></span>
+          {amount ? amount(t) : <b className="tabular-nums text-[#F7F5F1]">{formatBRL(t.amount)}</b>}
           {right(t)}
           {t.error && <span role="alert" className="w-full text-[12px] text-[#FF8A90]">{t.error}</span>}
         </li>
@@ -350,8 +610,44 @@ function RuleModal({ acc, busy, onClose, onSave }: { acc: PixAccount; busy: bool
   )
 }
 
-function PasteModal({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (v: { accountId: string; amount: number; code: string }) => void }) {
-  const [v, setV] = useState({ accountId: '', amount: '', code: '' })
+function ModalError({ text }: { text: string | null }) {
+  return text ? <p role="alert" className="mt-2 rounded-[8px] border border-[#D7141F]/50 bg-[#D7141F]/10 p-2.5 text-[12px] text-[#FFB199]">{text}</p> : null
+}
+
+/** Lê o código copiado (o navegador pede permissão). Sem permissão, a pessoa cola no campo. */
+async function readClipboard(): Promise<string | null> {
+  try {
+    return (await navigator.clipboard.readText()).trim() || null
+  } catch {
+    return null
+  }
+}
+
+function CodeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [msg, setMsg] = useState<string | null>(null)
+  return (
+    <div>
+      <button
+        type="button"
+        className={cn(ghost, 'w-full')}
+        onClick={async () => {
+          const c = await readClipboard()
+          if (c) {
+            onChange(c)
+            setMsg(null)
+          } else setMsg('Não consegui ler. Toque e segure no campo abaixo e escolha Colar.')
+        }}
+      >
+        Colar o código copiado
+      </button>
+      {msg && <p className="mt-1 text-[11px] text-[#FCD34D]">{msg}</p>}
+      <textarea required aria-label="Código Pix" placeholder="00020101…" className="mt-2 block min-h-[90px] w-full rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] p-2.5 font-mono text-[11px] text-[#ECE9E3]" value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  )
+}
+
+function PasteModal({ start, busy, error, onClose, onSave }: { start: { accountId: string; amount: string }; busy: boolean; error: string | null; onClose: () => void; onSave: (v: { accountId: string; amount: number; code: string }) => void }) {
+  const [v, setV] = useState({ ...start, code: '' })
   return (
     <Modal title="Colar um Pix" description="O número da conta define o cliente. Copie o número que aparece na tela do Pix, na Meta." onClose={onClose}>
       <form
@@ -363,9 +659,51 @@ function PasteModal({ busy, onClose, onSave }: { busy: boolean; onClose: () => v
       >
         <label className="block">Número da conta de anúncio<input required inputMode="numeric" className={cn(input, 'mt-1 block w-full')} value={v.accountId} onChange={(e) => setV({ ...v, accountId: e.target.value })} /></label>
         <label className="block">Valor em R$<input required inputMode="decimal" className={cn(input, 'mt-1 block w-full')} value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} /></label>
-        <label className="block">Código Pix<textarea required className="mt-1 block min-h-[90px] w-full rounded-[6px] border border-[#2A2A2E] bg-[#0B0B0C] p-2.5 font-mono text-[11px] text-[#ECE9E3]" value={v.code} onChange={(e) => setV({ ...v, code: e.target.value })} /></label>
+        <CodeField value={v.code} onChange={(code) => setV({ ...v, code })} />
+        <ModalError text={error} />
         <button type="submit" className={cn(primary, 'w-full')} disabled={busy}>Guardar para conferência</button>
       </form>
+    </Modal>
+  )
+}
+
+/** Sem computador: gera na Meta pelo celular e cola aqui. Conta e valor vêm do pedido (não dá para trocar). */
+function GenModal({ t, busy, error, onClose, onSave }: { t: TopupView; busy: boolean; error: string | null; onClose: () => void; onSave: (code: string) => void }) {
+  const [code, setCode] = useState('')
+  const [copied, setCopied] = useState(false)
+  const stepCls = 'grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#D7141F] text-[11px] font-bold text-white'
+  return (
+    <Modal title={`Gerar pelo celular · ${t.clientName}`} description={`Conta ${t.externalId} · ${formatBRL(t.amount)}`} onClose={onClose}>
+      <ol className="m-0 list-none space-y-4 p-0 text-[13px] text-[#D8D4CD]">
+        <li className="flex gap-3">
+          <span className={stepCls}>1</span>
+          <div className="flex-1">
+            <a href={metaBillingUrl(t.externalId)} target="_blank" rel="noopener noreferrer" className={cn(primary, 'flex w-full items-center justify-center no-underline')}>Abrir a cobrança desta conta na Meta</a>
+            <button type="button" className="mt-1.5 text-[11px] text-[#8E8A86] underline" onClick={async () => { try { await navigator.clipboard.writeText(t.externalId); setCopied(true) } catch { /* sem permissão */ } }}>
+              {copied ? 'Número da conta copiado' : `Copiar o número da conta (${t.externalId})`}
+            </button>
+          </div>
+        </li>
+        <li className="flex gap-3">
+          <span className={stepCls}>2</span>
+          <p className="m-0 flex-1">Na Meta: <b>Adicionar saldo</b> → <b>Outra</b> → valor <b>{formatBRL(t.amount)}</b> → <b>PIX</b> → <b>Avançar</b> → <b>Copiar código</b>. Confira se a conta mostrada é a <b>{t.externalId}</b>. Nunca escolha cartão ou boleto.</p>
+        </li>
+        <li className="flex gap-3">
+          <span className={stepCls}>3</span>
+          <form
+            className="flex-1"
+            onSubmit={(e) => {
+              e.preventDefault()
+              onSave(code)
+            }}
+          >
+            <CodeField value={code} onChange={setCode} />
+            <ModalError text={error} />
+            <button type="submit" className={cn(primary, 'mt-3 w-full')} disabled={busy || code.trim().length < 50}>Guardar Pix de {formatBRL(t.amount)}</button>
+            <p className="mt-2 text-[11px] text-[#8E8A86]">O sistema confere o código (recebedor Meta/EBANX/dLocal e valor). Depois é só conferir e enviar — nada sai sem o seu OK.</p>
+          </form>
+        </li>
+      </ol>
     </Modal>
   )
 }

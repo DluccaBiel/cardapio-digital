@@ -222,7 +222,9 @@ Fluxo padrão (nunca pular o preview):
 
 ### Rollback
 
-- Produção atual (04/12/2026, release/undercut-v0.22 — Abastecimento PIX, 30 dias, luzes): `https://orvia-m3fbxfe0y-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261203190000_pix_topups.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-pix_2026-12-04_0000_{schema,data}.sql`; 57/57 tabelas com RLS.
+- Produção atual (04/12/2026, release/undercut-v0.23 — Pix aceita recebedor DLOCAL/EBANX; extensão PIX v0.7.0 gera pela tela nas contas da dLocal): `https://orvia-2x8kfkqht-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Anterior (rollback, v0.22 republicada em 04/12 10:09): `https://orvia-7d2oouzsm-gabrieldluccaoliveira-4662s-projects.vercel.app`.
+- Anterior (04/12/2026, release/undercut-v0.22 — Abastecimento PIX, 30 dias, luzes): `https://orvia-m3fbxfe0y-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261203190000_pix_topups.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-pix_2026-12-04_0000_{schema,data}.sql`; 57/57 tabelas com RLS.
 - Anterior (03/12/2026, release/undercut-v0.21 — Radar em rodízio, limite 48/dia): `https://orvia-klcpyeqkq-gabrieldluccaoliveira-4662s-projects.vercel.app`.
 - Anterior (02/12/2026, release/undercut-v0.20 — acessos criados pelo ADM e painel do cliente): `https://orvia-hjducd2sj-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261202120000_accesses_and_panels.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-acessos_2026-12-02_1225_{schema,data}.sql`; 52/52 tabelas com RLS.
 - Anterior (02/12/2026, release/undercut-v0.19 — Radar com contato exclusivo por e-mail; Apps Script @6): `https://orvia-451508dv1-gabrieldluccaoliveira-4662s-projects.vercel.app`. Rollback seguro: o Apps Script @6 ainda aceita o formato antigo.

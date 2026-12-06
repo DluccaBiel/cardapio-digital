@@ -1538,7 +1538,7 @@ function ClientCell({ client, onOpen }: { client: MockClient; onOpen: () => void
   return (
     <div className="flex min-w-0 items-start gap-2.5">
       <span
-        className={cn('mt-[6px] shrink-0', health === 'risk' ? 'uc-lamp uc-lamp-blink' : health === 'ok' ? 'uc-lamp uc-lamp-soft' : 'uc-lamp')}
+        className={cn('mt-[5px] shrink-0', health === 'risk' ? 'uc-lamp uc-lamp-blink' : health === 'ok' ? 'uc-lamp uc-lamp-soft' : 'uc-lamp')}
         style={{ color }}
         title={`${HEALTH_LABEL[health]} · ${client.healthReason ?? ''}`}
         aria-label={`Status: ${HEALTH_LABEL[health]}`}

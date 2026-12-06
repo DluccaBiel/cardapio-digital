@@ -221,3 +221,36 @@ export async function pixTickAction(ws: string): Promise<{ ok: true; sent: numbe
     return fail(e instanceof Error ? e.message : 'Falha no envio.')
   }
 }
+
+/** Conselho da IA sobre o que fazer agora. Só lê; manda à IA nomes, saldos, valores e status (sem código Pix nem grupo). */
+export async function pixAssistAction(ws: string): Promise<{ ok: true; text: string } | Fail> {
+  const c = await ctx(ws)
+  if ('error' in c) return fail(c.error!)
+  if (!process.env.ANTHROPIC_API_KEY) return fail('A IA está desligada: falta cadastrar ANTHROPIC_API_KEY na Vercel. As dicas automáticas continuam valendo.')
+  try {
+    const accounts = await loadPixAccounts(c.db, c.ws)
+    const { data: open } = await c.db
+      .from('pix_topups')
+      .select('client_name, amount, status, created_at, expires_at')
+      .eq('workspace_id', c.ws)
+      .in('status', ['aguardando_pix', 'recebido', 'agendado', 'enviando', 'falhou'])
+      .limit(100)
+    const { pixAdvice } = await import('../../../../lib/pix/advice')
+    const text = await pixAdvice({
+      agora: new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }),
+      contas: accounts.slice(0, 80).map((a) => ({
+        cliente: a.clientName ?? a.name,
+        saldo: a.prepaid ? a.balance : 'pós-paga',
+        gasto_dia: Math.round(a.dailySpend),
+        dias_de_saldo: a.suggestion.daysLeft === null ? null : Math.floor(a.suggestion.daysLeft),
+        precisa_pix: a.suggestion.due,
+        valor_sugerido: a.suggestion.amount,
+        problema: a.problem,
+      })),
+      pedidos: (open ?? []).map((t) => ({ cliente: t.client_name, valor: Number(t.amount), status: t.status, pedido_em: t.created_at, vence: t.expires_at })),
+    })
+    return { ok: true, text }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'A IA não respondeu agora.')
+  }
+}

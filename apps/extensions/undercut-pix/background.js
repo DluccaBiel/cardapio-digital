@@ -107,6 +107,17 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
 chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
+// A tela "Abastecimento PIX" do Undercut avisa quando há pedido esperando: começa na hora.
+// Se já estiver rodando, roda de novo assim que terminar.
+let again = false
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (sender.id !== chrome.runtime.id || msg.type !== 'kick') return
+  if (!sender.tab || !sender.tab.url || !sender.tab.url.startsWith(HUB + '/')) return
+  chrome.storage.local.get('autoLock').then(({ autoLock = 0 }) => {
+    if (Date.now() - autoLock < 4 * 60_000) again = true
+    else self.ucAutoTick()
+  })
+})
 
 async function badge(n, color = '#d7141f') {
   await chrome.action.setBadgeBackgroundColor({ color })
@@ -158,6 +169,7 @@ self.ucAutoTick = async function () {
   } finally {
     if (opened) await wait(3000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
     await chrome.storage.local.set({ autoLock: 0 })
+    if (again) { again = false; setTimeout(() => self.ucAutoTick(), 3000) }
   }
 }
 
@@ -174,6 +186,7 @@ async function screenJob(item) {
   const t0 = Date.now()
   while (!line && Date.now() - t0 < 180_000) {
     await wait(1500)
+    await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
     line = s[tab.id]?.result || null
   }
