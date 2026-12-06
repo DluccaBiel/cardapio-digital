@@ -17,7 +17,7 @@
   const FORBIDDEN = /cart[aã]o|cr[eé]dito|d[eé]bito|boleto|nubank|mercado pago|paypal|pagar agora|remover|excluir/i
   const shown = (e) => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
   const ownText = (e) => (e.innerText || '').replace(/\s+/g, ' ').trim()
-  const dialog = () => [...document.querySelectorAll('[role=dialog]')].filter(shown).pop() || null
+  const dialog = () => [...document.querySelectorAll('[role=dialog],dialog')].filter(shown).pop() || null
   const byText = (scope, re) => {
     const all = [...(scope || document).querySelectorAll('[role=button],button,a,[role=radio],label,span,div')].filter((e) => shown(e) && re.test(ownText(e)))
     return all.filter((e) => !all.some((o) => o !== e && e.contains(o))) // o mais interno
