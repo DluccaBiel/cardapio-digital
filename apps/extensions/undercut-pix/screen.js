@@ -17,7 +17,7 @@
   const FORBIDDEN = /cart[aã]o|cr[eé]dito|d[eé]bito|boleto|nubank|mercado pago|paypal|pagar agora|remover|excluir/i
   const shown = (e) => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
   const ownText = (e) => (e.innerText || '').replace(/\s+/g, ' ').trim()
-  const dialog = () => [...document.querySelectorAll('[role=dialog]')].filter(shown).pop() || null
+  const dialog = () => [...document.querySelectorAll('[role=dialog],dialog')].filter(shown).pop() || null
   const byText = (scope, re) => {
     const all = [...(scope || document).querySelectorAll('[role=button],button,a,[role=radio],label,span,div')].filter((e) => shown(e) && re.test(ownText(e)))
     return all.filter((e) => !all.some((o) => o !== e && e.contains(o))) // o mais interno
@@ -65,8 +65,13 @@
   if (on.length !== 1 || on[0] !== pr) return done('não consegui deixar SÓ o PIX marcado. Nada foi gerado.')
 
   // 4) Confere o valor total antes de avançar
-  const total = await until(() => { const m = /Valor total\s*R\$\s?([\d.]+,\d{2})/i.exec(dlg.innerText.replace(/\s+/g, ' ')); return m ? money(m[1]) : null }, 8000)
-  if (total == null || Math.abs(total - job.amount) > 0.004) return done(`o valor total na tela (${total == null ? '?' : brl(total)}) não é o pedido (${brl(job.amount)}). Nada foi gerado.`)
+  const total = await until(() => { const m = /Valor total\s*R\$\s?([\d.]+,\d{2})/i.exec((dlg.isConnected ? dlg : dialog() || dlg).innerText.replace(/\s+/g, ' ')); return m ? money(m[1]) : null }, 8000)
+  if (total == null) {
+    const t = dlg.isConnected ? dlg.innerText.replace(/\s+/g, ' ') : '(janela trocada)'
+    const i = t.search(/Valor total/i)
+    return done(`não consegui ler o valor total (aba ${document.visibilityState}; tela: "${i < 0 ? t.slice(-60) : t.slice(i, i + 40)}"). Nada foi gerado.`)
+  }
+  if (Math.abs(total - job.amount) > 0.004) return done(`o valor total na tela (${brl(total)}) não é o pedido (${brl(job.amount)}). Nada foi gerado.`)
   if (accountOfUrl() !== String(job.account_id)) return done('a conta mudou no meio. Nada foi gerado.')
 
   // 5) Avançar → código direto (a extensão pega da resposta) ou segunda tela ("Abrir PIX")

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountDigits, blockReason, crc16, DEFAULT_RULE, greeting, parsePix, pixMessage, suggest } from '../lib/pix/rules'
+import { accountDigits, autoAmount, autoDueToday, blockReason, crc16, daysText, DEFAULT_RULE, greeting, parsePix, pixMessage, suggest } from '../lib/pix/rules'
 
 const f = (id: string, v: string) => id + String(v.length).padStart(2, '0') + v
 const code = (o: { merchant?: string; amount?: string; loc?: string } = {}) => {
@@ -58,4 +58,32 @@ describe('valor sugerido e mensagem', () => {
     expect(pixMessage('{saudacao} Time, segue nosso abastecimento de PIX 🚀', new Date('2026-12-03T15:21:00Z'))).toBe('Boa tarde Time, segue nosso abastecimento de PIX 🚀')
   })
   it('número da conta', () => expect(accountDigits('act_802283580696061')).toBe('802283580696061'))
+})
+
+describe('pedido automático por dia da semana', () => {
+  // 2026-12-07 é segunda; 10h UTC = 7h em São Paulo.
+  const seg7h = new Date('2026-12-07T10:00:00Z')
+  const seg6h = new Date('2026-12-07T09:59:00Z')
+  const qui = new Date('2026-12-10T15:00:00Z')
+  const rule = { ...DEFAULT_RULE, dailyEnabled: true, dailyAmount: 300, days: [1, 2] }
+  it('só nos dias marcados e a partir das 7h', () => {
+    expect(autoDueToday(rule, seg7h)).toBe(true)
+    expect(autoDueToday(rule, seg6h)).toBe(false)
+    expect(autoDueToday(rule, qui)).toBe(false)
+    expect(autoDueToday({ ...rule, days: [4, 5] }, qui)).toBe(true)
+    expect(autoDueToday({ ...rule, days: null }, qui)).toBe(true)
+  })
+  it('desligado ou sem valor não pede; aviso de saldo desligado não impede', () => {
+    expect(autoDueToday({ ...rule, dailyEnabled: false }, seg7h)).toBe(false)
+    expect(autoDueToday({ ...rule, dailyAmount: null }, seg7h)).toBe(false)
+    expect(autoDueToday({ ...rule, dailyAmount: null, fixedAmount: 250 }, seg7h)).toBe(true)
+    expect(autoDueToday({ ...rule, active: false }, seg7h)).toBe(true)
+  })
+  it('valor e texto', () => {
+    expect(autoAmount({ ...rule, dailyAmount: null, fixedAmount: 250 })).toBe(250)
+    expect(autoAmount(rule)).toBe(300)
+    expect(daysText([2, 1])).toBe('Seg, Ter')
+    expect(daysText([1, 2, 3, 4, 5])).toBe('Seg a Sex')
+    expect(daysText(null)).toBe('Todo dia')
+  })
 })

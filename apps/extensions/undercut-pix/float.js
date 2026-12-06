@@ -247,7 +247,7 @@
     if (!el || ev.composedPath().includes(host)) return
     const s = await get()
     if (!s?.on) return
-    const dlg = el.closest('[role=dialog]')
+    const dlg = el.closest('[role=dialog],dialog')
     const box = dlg && (dlg.getAttribute('aria-label') || dlg.querySelector('h1,h2,h3,[role=heading]')?.innerText)
     s.clicks = [...s.clicks, { at: Date.now(), label: norm(el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || ''), role: el.getAttribute('role') || el.tagName.toLowerCase(), box: box ? norm(box) : '', page: norm(location.host + location.pathname) }].slice(-60)
     await put(s)

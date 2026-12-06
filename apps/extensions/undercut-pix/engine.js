@@ -32,7 +32,7 @@
 
   // Só para o relatório: em que página/janela o passo aconteceu e se há outro igual na tela.
   const where = (el, step) => {
-    const dlg = el.closest('[role=dialog]')
+    const dlg = el.closest('[role=dialog],dialog')
     const h = dlg && (dlg.getAttribute('aria-label') || dlg.querySelector('h1,h2,h3,[role=heading]')?.innerText)
     return { page: norm(location.host + location.pathname), box: h ? norm(h) : '', same: matches(step).length }
   }

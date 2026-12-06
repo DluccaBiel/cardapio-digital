@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fundingLabel } from '../db/overview'
 import { spToday } from '../overview-range'
-import { accountDigits, blockReason, DEFAULT_RULE, parsePix, suggest, type Live, type PixRule, type Suggestion } from './rules'
+import { accountDigits, autoAmount, autoDueToday, blockReason, DEFAULT_RULE, parsePix, suggest, type Live, type PixRule, type Suggestion } from './rules'
 
 export const OPEN_STATUS = ['aguardando_pix', 'recebido', 'agendado', 'enviando']
 export const TOPUP_FIELDS =
@@ -78,7 +78,7 @@ export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<P
     .map((a) => {
       const r = (rules ?? []).find((x) => x.ad_account_id === a.id)
       const rule: PixRule = r
-        ? { active: r.active, fixedAmount: r.fixed_amount == null ? null : Number(r.fixed_amount), targetDays: r.target_days, lowDays: r.low_days, dailyEnabled: r.daily_enabled, dailyAmount: r.daily_amount == null ? null : Number(r.daily_amount) }
+        ? { active: r.active, fixedAmount: r.fixed_amount == null ? null : Number(r.fixed_amount), targetDays: r.target_days, lowDays: r.low_days, dailyEnabled: r.daily_enabled, dailyAmount: r.daily_amount == null ? null : Number(r.daily_amount), days: Array.isArray(r.daily_days) && r.daily_days.length ? r.daily_days.map(Number) : null }
         : DEFAULT_RULE
       const c = clientRow(a)
       const l = live(a.id)!
@@ -131,13 +131,13 @@ export async function openTopup(db: SupabaseClient, ws: string, acc: PixAccount,
   return { id: data.id }
 }
 
-/** Abastecimentos diários de hoje (um por conta; cancelado hoje não volta). */
-export async function ensureDaily(db: SupabaseClient, ws: string, accounts: PixAccount[]): Promise<void> {
-  const list = accounts.filter((a) => a.rule.active && a.rule.dailyEnabled && a.rule.dailyAmount && !a.problem)
+/** Pedidos automáticos de hoje, nos dias marcados de cada conta (um por conta por dia; cancelado hoje não volta). */
+export async function ensureDaily(db: SupabaseClient, ws: string, accounts: PixAccount[], now = new Date()): Promise<void> {
+  const list = accounts.filter((a) => autoDueToday(a.rule, now) && !a.problem)
   if (!list.length) return
   const { data: existing } = await db.from('pix_topups').select('ad_account_id').eq('workspace_id', ws).eq('origin', 'diario').eq('day', spToday())
   const done = new Set((existing ?? []).map((x) => x.ad_account_id as string))
-  for (const a of list) if (!done.has(a.id)) await openTopup(db, ws, a, a.rule.dailyAmount!, 'diario', null)
+  for (const a of list) if (!done.has(a.id)) await openTopup(db, ws, a, autoAmount(a.rule)!, 'diario', null)
 }
 
 export type Capture = { accountId: string; amount: number; code: string; expiresAt: string | null; via: 'extensao' | 'colado' }

@@ -155,8 +155,9 @@ export async function retryPixAction(ws: string, id: string): Promise<{ ok: true
 }
 
 const ruleSchema = z
-  .object({ accountId: uuid, active: z.boolean(), fixedAmount: money.nullable(), targetDays: z.number().int().min(1).max(60), lowDays: z.number().int().min(0).max(30), dailyEnabled: z.boolean(), dailyAmount: money.nullable() })
-  .refine((v) => !v.dailyEnabled || v.dailyAmount !== null, { message: 'Informe o valor diário.' })
+  .object({ accountId: uuid, active: z.boolean(), fixedAmount: money.nullable(), targetDays: z.number().int().min(1).max(60), lowDays: z.number().int().min(0).max(30), dailyEnabled: z.boolean(), dailyAmount: money.nullable(), days: z.array(z.number().int().min(0).max(6)).min(1).max(7).nullable() })
+  .refine((v) => !v.dailyEnabled || v.dailyAmount !== null || v.fixedAmount !== null, { message: 'Informe o valor do pedido automático (ou um valor fixo).' })
+  .refine((v) => !v.dailyEnabled || v.days !== null, { message: 'Marque pelo menos um dia da semana.' })
 
 export async function saveRuleAction(ws: string, input: unknown): Promise<{ ok: true } | Fail> {
   const c = await ctx(ws)
@@ -165,11 +166,11 @@ export async function saveRuleAction(ws: string, input: unknown): Promise<{ ok: 
   if (!p.success) return fail(p.error.issues[0]?.message ?? 'Dados inválidos.')
   const r = p.data
   const { error } = await c.db.from('pix_rules').upsert(
-    { workspace_id: c.ws, ad_account_id: r.accountId, active: r.active, fixed_amount: r.fixedAmount, target_days: r.targetDays, low_days: r.lowDays, daily_enabled: r.dailyEnabled, daily_amount: r.dailyAmount },
+    { workspace_id: c.ws, ad_account_id: r.accountId, active: r.active, fixed_amount: r.fixedAmount, target_days: r.targetDays, low_days: r.lowDays, daily_enabled: r.dailyEnabled, daily_amount: r.dailyAmount, daily_days: r.days && r.days.length < 7 ? Array.from(new Set(r.days)).sort() : null },
     { onConflict: 'workspace_id,ad_account_id' },
   )
   if (error) return fail('Não consegui salvar a regra.')
-  await audit({ workspaceId: c.ws, actorType: 'user', actorId: c.userId, action: 'pix_rule.save', entityType: 'ad_account', entityId: r.accountId, metadata: { daily: r.dailyEnabled } })
+  await audit({ workspaceId: c.ws, actorType: 'user', actorId: c.userId, action: 'pix_rule.save', entityType: 'ad_account', entityId: r.accountId, metadata: { daily: r.dailyEnabled, days: r.days } })
   refresh(ws)
   return { ok: true }
 }

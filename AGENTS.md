@@ -203,6 +203,8 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Menu no lugar do SDR (`SDR_ENABLED=false` em `lib/features.ts`; dados e robô ficam). Só dono/coordenador, nunca em workspace de acesso. Escrita só por service role.
 - Fluxo: pedido (`aguardando_pix`) → Pix gerado na Meta e capturado (`recebido`) → **OK do usuário** → `agendado` → envio no grupo de `report_targets` (Evolution, ≥ 20 s). Conta, cliente e grupo são congelados e conferidos de novo (`lib/pix/rules.ts` `blockReason`). Falha **nunca** reenvia sozinha.
 - O Pix da Meta costuma não trazer valor nem conta no código: o vínculo vem do número da conta lido na tela. Extensão `apps/extensions/undercut-pix` só lê (não gera/paga); API `/api/v1/pix/{queue,capture}`.
+- **Pedido automático por dia da semana** (06/12/2026): regra da conta → "Pedir sozinho em dias da semana" (`pix_rules.daily_days`, null = todo dia; valor = `daily_amount` ou o valor fixo), criado a partir das 7h (São Paulo) por `ensureDaily` (tela e fila da extensão). Nada vem marcado por saldo baixo: a pessoa escolhe. Migration `20261206120000_pix_rule_days.sql`.
+- Extensão v0.10.0: gera em janela **minimizada** (`awake.js`); só se falhar antes de gerar, repete numa janela à frente.
 - Testes: `tests/pix.test.ts`, `node scripts/e2e-pix.mjs` (27/27, WhatsApp falso). Teste real só no grupo "Eu" (QR falso). Migration `20261203190000_pix_topups.sql`.
 
 ## 🗺️ Roadmap
@@ -222,7 +224,8 @@ Fluxo padrão (nunca pular o preview):
 
 ### Rollback
 
-- Produção atual (06/12/2026, release/undercut-v0.24 — Abastecimento PIX com status ao vivo, porcentagem, assistente (regras; IA com ANTHROPIC_API_KEY) e "Gerar pelo celular"; luzes 8px piscando também com reduzir animações): `https://orvia-mqjvtyj69-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration. `node scripts/e2e-pix.mjs` 34/34.
+- Produção atual (06/12/2026, release/undercut-v0.25 — envio do Pix continua no servidor após o OK (`waitUntil`), extensão PIX v0.9.0 mostra no painel por que não gerou (`/api/v1/pix/report`), kit `infra/evolution-oracle/` para o WhatsApp 24 h na Oracle): `https://orvia-j454n9bb0-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Anterior (rollback, 06/12/2026, release/undercut-v0.24 — Abastecimento PIX com status ao vivo, porcentagem, assistente (regras; IA com ANTHROPIC_API_KEY) e "Gerar pelo celular"; luzes 8px piscando também com reduzir animações): `https://orvia-mqjvtyj69-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration. `node scripts/e2e-pix.mjs` 34/34.
 - Anterior (rollback, 04/12/2026, release/undercut-v0.23 — Pix aceita recebedor DLOCAL/EBANX; extensão PIX v0.7.0 gera pela tela nas contas da dLocal): `https://orvia-2x8kfkqht-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
 - Anterior (rollback, v0.22 republicada em 04/12 10:09): `https://orvia-7d2oouzsm-gabrieldluccaoliveira-4662s-projects.vercel.app`.
 - Anterior (04/12/2026, release/undercut-v0.22 — Abastecimento PIX, 30 dias, luzes): `https://orvia-m3fbxfe0y-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261203190000_pix_topups.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-pix_2026-12-04_0000_{schema,data}.sql`; 57/57 tabelas com RLS.
