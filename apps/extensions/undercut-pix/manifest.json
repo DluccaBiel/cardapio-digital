@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Coleta sozinha o Pix de cada cliente que espera no Undercut (pedido da Meta ou pela tela, só PIX, EBANX ou dLocal), confere conta e valor e guarda para o seu OK.",
   "permissions": [
     "storage",

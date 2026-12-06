@@ -76,7 +76,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       let u
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       if (u.protocol !== 'https:' || u.hostname !== 'www.facebook.com' || !u.pathname.startsWith('/billing_interfaces/third_party_initialization/')) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
-      const tab = await chrome.tabs.create({ url: u.href, active: false })
+      const tab = (await chrome.windows.create({ url: u.href, focused: true, type: 'normal', width: 1280, height: 900 })).tabs[0]
       const { pending = {} } = await chrome.storage.local.get('pending')
       pending[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true }
       await chrome.storage.local.set({ pending })
@@ -193,7 +193,9 @@ const DETAILS = (id) => `https://adsmanager.facebook.com/adsmanager/billing_hub/
 /** Abre a conta numa aba só dela e deixa o screen.js gerar o Pix pela tela. Espera até 3 min. */
 async function screenJob(item) {
   if (!/^\d{5,25}$/.test(String(item.account_id))) return `${item.client_name}: conta inválida.`
-  const tab = await chrome.tabs.create({ url: DETAILS(item.account_id), active: false })
+  // Janela própria e à frente: em aba de fundo o Chrome congela a tela e a Meta não mostra o "Valor total" (visto em 06/12/2026).
+  const win = await chrome.windows.create({ url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 })
+  const tab = win.tabs[0]
   const { screenJobs = {} } = await chrome.storage.local.get('screenJobs')
   for (const [id, j] of Object.entries(screenJobs)) if (Date.now() - j.at > 10 * 60_000) delete screenJobs[id]
   screenJobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now() }
@@ -210,6 +212,6 @@ async function screenJob(item) {
   delete s[tab.id]
   await chrome.storage.local.set({ screenJobs: s })
   await wait(4000) // deixa a Meta terminar de gravar antes de fechar
-  await chrome.tabs.remove(tab.id).catch(() => undefined)
+  await chrome.windows.remove(win.id).catch(() => undefined)
   return line || `${item.client_name}: a tela da Meta não respondeu em 3 min. Nada foi guardado.`
 }
