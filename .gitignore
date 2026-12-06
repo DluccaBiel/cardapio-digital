@@ -71,3 +71,4 @@ infra/fichas-leads/.deploy.json
 
 # Base aberta da Receita (CNPJ) baixada para o Radar — dados de terceiros, nunca commitar
 infra/receita/
+infra/evolution-local/tunel-url.txt
