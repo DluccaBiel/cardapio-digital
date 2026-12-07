@@ -4,6 +4,7 @@
 #
 #   1. Docker Desktop desligado  -> abre e espera ficar pronto
 #   2. Evolution parada          -> docker compose up -d (a sessão do número fica no volume: NÃO precisa de QR)
+#   2b. WhatsApp caído por dentro -> registro com "Connection Closed"/pool esgotado: reinicia a Evolution (sem QR)
 #   3. Túnel caído/sem resposta  -> abre outro; o endereço muda, então grava EVOLUTION_API_URL na Vercel e faz
 #                                   o redeploy de produção (cerca de 1–2 min). Nada de chave aparece no log.
 #   4. Relógio                   -> chama /api/cron/whatsapp (Pix aprovado, relatórios, fichas do Radar)
@@ -57,6 +58,21 @@ function Start-Evolution {
   Write-Log 'Evolution não respondeu em 2 min.'
   return $false
 }
+# A Evolution pode continuar respondendo na porta com a conexão do WhatsApp morta por dentro
+# ("Connection Closed" do Baileys) ou com o banco interno travado (pool do Prisma esgotado):
+# aí nada é enviado. O registro do contêiner mostra isso; nesse caso reinicia só a Evolution
+# (a sessão fica no volume, volta sem QR). No máx. 1 reinício a cada 10 min.
+$script:lastRestart = [DateTime]::MinValue
+function Repair-EvolutionSession {
+  if (((Get-Date) - $script:lastRestart).TotalMinutes -lt 10) { return }
+  $logs = docker compose -f $compose --env-file $envFile logs --since 2m --no-color evolution 2>&1 | Out-String
+  if ($logs -notmatch 'Connection Closed|Timed out fetching a new connection from the connection pool') { return }
+  $script:lastRestart = Get-Date
+  Write-Log 'Conexão do WhatsApp caída dentro da Evolution: reiniciando (a sessão continua salva, sem QR).'
+  docker compose -f $compose --env-file $envFile restart evolution *> $null
+  for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Seconds 3; if (Test-Evolution) { Write-Log 'Evolution reiniciada e no ar.'; return } }
+  Write-Log 'A Evolution não voltou em 2 min após o reinício.'
+}
 function Get-TunnelUrl {
   if (-not (Test-Path $tlog)) { return $null }
   $m = Select-String -Path $tlog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
@@ -97,6 +113,7 @@ $lastBeat = Get-Date
 while ($true) {
   try {
     if ((Start-DockerDesktop) -and (Start-Evolution)) {
+      Repair-EvolutionSession
       $u = Get-TunnelUrl
       if (Test-Tunnel $u) { $fails = 0 } else { $fails++ }
       # 2 voltas seguidas sem resposta (ou túnel inexistente) = abre outro.

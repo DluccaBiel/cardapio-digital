@@ -215,6 +215,14 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Precisa do Facebook reconectado com `ads_management`, `pages_show_list`, `pages_read_engagement`, `instagram_basic` (em produção vêm da configuração de login da Meta — `META_LOGIN_CONFIG_ID` — editar lá antes). Para vender a outras empresas: Acesso Avançado + verificação da empresa no app da Meta.
 - Testes: `tests/campaigns.test.ts` (Meta falsa).
 
+## 📥 Leads dos anúncios (LP → grupo + Prospecção, 07/12/2026)
+
+- A LP de saúde (`antigraviti-pied.vercel.app`, repositório `antigraviti-lp`) envia o formulário para `POST /api/lp/lead` (CORS só para `LP_LEADS_ORIGINS`, padrão a LP). A rota grava em `ad_leads` (migration `20261207150000_ad_leads.sql`) e manda a ficha completa no grupo da equipe pela Evolution (`inviteInfo` resolve o JID pelo link). O e-mail (Web3Forms) continua como reserva.
+- Env (Vercel do hub): `LP_LEADS_WORKSPACE` (slug do workspace com o WhatsApp conectado) e `LP_LEADS_GROUP` (link de convite, código ou JID). O número conectado precisa estar no grupo.
+- Separado de `prospect_leads` de propósito: radar e SDR não podem chamar quem veio do anúncio sozinhos. Menu **Prospecção** → abas **Leads dos anúncios** (recarrega a cada 20 s) e **Prospecção fria**.
+- Mesmo telefone em 30 min = atualiza, não avisa de novo; freio de 40 leads/10 min; isca `site` contra robôs. Testes: `tests/ad-leads.test.ts`, `tests/ad-leads-route.test.ts`.
+- Pixel/GA4 da LP: Vercel do projeto da LP `LP_PIXEL_ID`/`LP_GA4_ID` (lidos por `/api/lp?cfg=1`, só depois do aceite de cookies).
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.
@@ -232,7 +240,9 @@ Fluxo padrão (nunca pular o preview):
 
 ### Rollback
 
-- Produção atual (07/12/2026, release/undercut-v0.30 — Acessos: modelo Gestor com Visão geral, Contas, Abastecimento PIX e Relatórios no workspace dele): `https://orvia-mny493ah8-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Produção atual (07/12/2026, release/undercut-v0.32 — leads dos anúncios em A/B/C: pontos 0–9 de porte (faturamento) + verba + prazo, calculados no servidor (`classifyLead` em `lib/leads/ad-leads.ts`); A = 6+ com verba ≥ R$ 1 mil, prazo até 30 dias e faturamento > R$ 20 mil; C = até 3, sem verba, só pesquisando ou sem clínica; a LP manda todo mundo ao WhatsApp no fim): `https://orvia-p4hy3kbi0-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261207200000_ad_leads_abc.sql` aplicada SÓ ela (`db query -f` + `migration repair`) após backup `%USERPROFILE%/undercut-backups/pre-ad-leads-abc_2026-12-07_1926_{schema,data}.sql`; 60/60 tabelas com RLS. Env `LP_LEADS_ORIGINS` = antigraviti-pied + undercut-lp. Rollback do código exige voltar a constraint para quente/morno.
+- Anterior (rollback, 07/12/2026, release/undercut-v0.31 — leads dos anúncios: LP grava em `ad_leads`, ficha no grupo do WhatsApp e aba em Prospecção): `https://orvia-mjx8xdzsr-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261207150000_ad_leads.sql` aplicada SÓ ela (`db query -f` + `migration repair`) após backup `%USERPROFILE%/undercut-backups/pre-ad-leads_2026-12-07_1827_{schema,data}.sql`; 60/60 tabelas com RLS. Env `LP_LEADS_WORKSPACE`/`LP_LEADS_GROUP` em Production. Rollback do código é seguro (tabela nova fica sem uso).
+- Anterior (rollback, 07/12/2026, release/undercut-v0.30 — Acessos: modelo Gestor com Visão geral, Contas, Abastecimento PIX e Relatórios no workspace dele): `https://orvia-mny493ah8-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
 - Anterior (rollback, 07/12/2026, release/undercut-v0.29 — Pix: um abastecimento por conta por dia, trava de 20 s entre envios mesmo com rodadas simultâneas; extensão PIX v0.10.1 avisa na hora a falta de permissão de pagamento e espera no máx. 2 min): `https://orvia-2p1q22mtf-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
 - Anterior (rollback, v0.28 republicada pelo vigia em 07/12 08:45): `https://orvia-3npf914fv-gabrieldluccaoliveira-4662s-projects.vercel.app`.
 - Anterior (06/12/2026, release/undercut-v0.28 — menu Onboard: campanhas Meta padronizadas, sempre pausadas): `https://orvia-6m135tuf9-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261207120000_campaign_onboard.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-onboard_2026-12-06_2015_{schema,data}.sql`; 59/59 tabelas com RLS. Rollback do código é seguro (tabelas novas ficam sem uso).
