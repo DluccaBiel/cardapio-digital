@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { waitUntil } from '@vercel/functions'
 import { z } from 'zod'
-import { managedAccess } from '../../../../lib/access'
+import { pixAllowed } from '../../../../lib/access'
 import { audit } from '../../../../lib/audit'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { pixCardPng } from '../../../../lib/pix/card'
@@ -18,12 +18,12 @@ import * as evo from '../../../../lib/whatsapp/evolution'
 type Fail = { ok: false; error: string }
 const fail = (error: string): Fail => ({ ok: false, error })
 
-/** Dinheiro real: só dono/coordenador do workspace principal. */
+/** Dinheiro real: só dono/coordenador; em workspace de gestor, só com o menu liberado pelo ADM. */
 async function ctx(ws: string) {
   const workspace = await getWorkspaceBySlug(ws)
   if (!workspace) return { error: 'Workspace não encontrado.' } as const
   if (!['owner', 'coordenador'].includes(workspace.role)) return { error: 'Somente dono ou coordenador mexe no Abastecimento PIX.' } as const
-  if (await managedAccess(workspace.id)) return { error: 'Abastecimento PIX indisponível neste workspace.' } as const
+  if (!(await pixAllowed(workspace.id))) return { error: 'Abastecimento PIX não liberado neste workspace.' } as const
   const { data } = await createServerClient().auth.getUser()
   if (!data.user) return { error: 'Sessão expirada. Entre de novo.' } as const
   return { ws: workspace.id, userId: data.user.id, db: createAdminClient() } as const

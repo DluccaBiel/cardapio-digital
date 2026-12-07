@@ -1,3 +1,4 @@
+import { pixMenuAllowed } from './access-menus'
 import { createAdminClient } from './supabaseAdmin'
 
 export type ManagedAccess = { id: string; parent_workspace_id: string; can_edit: boolean; menus: string[] }
@@ -14,4 +15,9 @@ export async function managedAccess(workspaceId: string): Promise<ManagedAccess 
     throw new Error('Não consegui conferir as permissões do workspace.')
   }
   return (data as ManagedAccess | null) ?? null
+}
+
+/** Abastecimento PIX liberado neste workspace? (workspace comum: sim; de acesso: só gestor com o menu). */
+export async function pixAllowed(workspaceId: string): Promise<boolean> {
+  return pixMenuAllowed(await managedAccess(workspaceId))
 }
