@@ -155,7 +155,7 @@ export async function fetchCampaignResults(token: string, actId: string, since: 
     graphList<CampaignInsight>(`${G()}/${actId}/insights?${authParams(token, { level: 'campaign', fields: CAMPAIGN_FIELDS, time_range: JSON.stringify({ since, until }), limit: '500' })}`, 4),
     graphList<AdsetGoal>(`${G()}/${actId}/adsets?${authParams(token, { fields: ADSET_GOAL_FIELDS, limit: '200' })}`, 10),
   ])
-  return summarizeCampaigns(rows, adsets)
+  return summarizeCampaigns(rows, adsets, 200)
 }
 
 /** Soma do mês só das campanhas de vendas que tiveram compra no pixel. */

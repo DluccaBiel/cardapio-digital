@@ -31,7 +31,7 @@ import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
 import { formatBRL } from '@/lib/format'
 import { PanelLinkModal } from '@/components/hub/client/PanelLinkModal'
-import { KIND_LABEL, nodeResult } from '@/lib/reports/campaign-results'
+import { KIND_LABEL, costPerResult as kindCost, detailsOf, nodeResult, type KindTotal } from '@/lib/reports/campaign-results'
 import { cn, Toast } from '@/components/hub/ui'
 
 export type ClientHeader = {
@@ -475,25 +475,88 @@ function MetricsPanel({ result, loading }: { result: MetricsResult | null; loadi
   const c = result.current
   const p = result.previous
   const roasTone = c.roas >= 3 ? '#34D399' : c.roas >= 1 ? '#FBBF24' : c.spend > 0 ? '#FF3B47' : '#8E8A86'
+  // Só os objetivos que o cliente RODOU no período: vendas só aparece se tem campanha de vendas.
+  const kinds = result.kinds ?? []
+  const prevOf = (k: KindTotal['kind']) => (result.prevKinds ?? []).find((x) => x.kind === k)
+  const hasSales = kinds.length === 0 ? c.purchases > 0 : kinds.some((k) => k.kind === 'sales')
+  const main = kinds.find((k) => k.kind !== 'sales') ?? kinds[0]
 
-  const cards: { label: string; value: string; Icon: typeof Wallet; cur: number; prev: number; invert?: boolean }[] = [
+  const cards: { label: string; value: string; Icon: typeof Wallet; cur: number; prev: number; invert?: boolean; sales?: boolean }[] = [
     { label: 'CPC (link)', value: formatBRL(c.cpc), Icon: MousePointerClick, cur: c.cpc, prev: p.cpc, invert: true },
-    { label: 'Adições ao carrinho', value: int(c.addToCart), Icon: ShoppingCart, cur: c.addToCart, prev: p.addToCart },
+    { label: 'Adições ao carrinho', value: int(c.addToCart), Icon: ShoppingCart, cur: c.addToCart, prev: p.addToCart, sales: true },
     { label: 'Cliques no link', value: int(c.linkClicks), Icon: MousePointerClick, cur: c.linkClicks, prev: p.linkClicks },
     { label: 'CTR (link)', value: pct(c.ctr), Icon: Percent, cur: c.ctr, prev: p.ctr },
-    { label: 'Compras', value: int(c.purchases), Icon: ShoppingCart, cur: c.purchases, prev: p.purchases },
-    { label: 'Custo por compra', value: c.purchases ? formatBRL(c.costPerPurchase) : '—', Icon: Wallet, cur: c.costPerPurchase, prev: p.costPerPurchase, invert: true },
+    { label: 'Compras', value: int(c.purchases), Icon: ShoppingCart, cur: c.purchases, prev: p.purchases, sales: true },
+    { label: 'Custo por compra', value: c.purchases ? formatBRL(c.costPerPurchase) : '—', Icon: Wallet, cur: c.costPerPurchase, prev: p.costPerPurchase, invert: true, sales: true },
     { label: 'CPM', value: formatBRL(c.cpm), Icon: BarChart3, cur: c.cpm, prev: p.cpm, invert: true },
     { label: 'Alcance', value: int(c.reach), Icon: TrendingUp, cur: c.reach, prev: p.reach },
-  ]
+  ].filter((k) => hasSales || !k.sales)
 
   return (
     <div className="uc-fade-up">
       <div className="mt-4 grid gap-3 md:grid-cols-3">
-        <HeroCard label="ROAS" value={roasFmt(c.roas)} tone={roasTone} delta={<Delta cur={c.roas} prev={p.roas} />} sub="Faturamento ÷ investimento" />
-        <HeroCard label="Faturamento" value={formatBRL(c.revenue)} tone="#F7F5F1" delta={<Delta cur={c.revenue} prev={p.revenue} />} sub={`${int(c.purchases)} compra(s) no período`} />
+        {hasSales ? (
+          <>
+            <HeroCard label="ROAS" value={roasFmt(c.roas)} tone={roasTone} delta={<Delta cur={c.roas} prev={p.roas} />} sub="Faturamento ÷ investimento" />
+            <HeroCard label="Faturamento" value={formatBRL(c.revenue)} tone="#F7F5F1" delta={<Delta cur={c.revenue} prev={p.revenue} />} sub={`${int(c.purchases)} compra(s) no período`} />
+          </>
+        ) : main ? (
+          <>
+            <HeroCard
+              label={KIND_LABEL[main.kind].result}
+              value={int(main.result)}
+              tone="#F7F5F1"
+              delta={<Delta cur={main.result} prev={prevOf(main.kind)?.result ?? 0} />}
+              sub={`${KIND_LABEL[main.kind].emoji} Campanhas de ${KIND_LABEL[main.kind].title.toLowerCase()}`}
+            />
+            <HeroCard
+              label={KIND_LABEL[main.kind].cost}
+              value={kindCost(main) == null ? '—' : formatBRL(kindCost(main)!)}
+              tone="#F7F5F1"
+              delta={<Delta cur={kindCost(main) ?? 0} prev={(prevOf(main.kind) && kindCost(prevOf(main.kind)!)) || 0} invert />}
+              sub={`Gasto nesse objetivo: ${formatBRL(main.spend)}`}
+            />
+          </>
+        ) : (
+          <>
+            <HeroCard label="Cliques no link" value={int(c.linkClicks)} tone="#F7F5F1" delta={<Delta cur={c.linkClicks} prev={p.linkClicks} />} sub="Sem resultado por objetivo no período" />
+            <HeroCard label="Alcance" value={int(c.reach)} tone="#F7F5F1" delta={<Delta cur={c.reach} prev={p.reach} />} sub="Pessoas alcançadas" />
+          </>
+        )}
         <HeroCard label="Total investido" value={formatBRL(c.spend)} tone="#F7F5F1" accent delta={<Delta cur={c.spend} prev={p.spend} />} sub={`Anterior: ${formatBRL(p.spend)} (${rangeLabel(result.prev)})`} />
       </div>
+
+      {kinds.length > 0 && (
+        <>
+          <p className="mt-6 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#8E8A86]">Resultados por objetivo · só o que este cliente roda</p>
+          <div className="mt-2 grid gap-3 lg:grid-cols-2">
+            {kinds.map((k) => {
+              const lbl = KIND_LABEL[k.kind]
+              const before = prevOf(k.kind)
+              return (
+                <div key={k.kind} className="rounded-[10px] border border-[#222225] bg-[#111113] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13px] font-bold text-[#F7F5F1]">
+                      <span className="mr-1.5">{lbl.emoji}</span>
+                      {lbl.title}
+                      <span className="ml-2 font-mono text-[10px] font-normal text-[#8E8A86]">{k.campaigns} campanha(s) · gasto {formatBRL(k.spend)}</span>
+                    </p>
+                    <Delta cur={k.result} prev={before?.result ?? 0} />
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+                    {detailsOf(k).map((d) => (
+                      <div key={d.label} className="min-w-0">
+                        <dt className="truncate text-[10px] text-[#8E8A86]">{d.label}</dt>
+                        <dd className={cn('truncate tabular-nums', d.strong ? 'text-[14px] font-bold text-[#F7F5F1]' : 'text-[12px] text-[#DCD8D1]')}>{d.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
 
       <p className="mt-6 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#8E8A86]">Métricas de entrega e conversão</p>
       <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
