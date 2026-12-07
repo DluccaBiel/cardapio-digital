@@ -2,7 +2,8 @@
 
 import { z } from 'zod'
 import { getWorkspaceBySlug } from '../../../../../lib/db/workspaces'
-import { spDate } from '../../../../../lib/meta/api'
+import { fetchCampaignResults, spDate } from '../../../../../lib/meta/api'
+import { totalsByKind, type CampaignSummary, type KindTotal } from '../../../../../lib/reports/campaign-results'
 import { MetaError } from '../../../../../lib/meta/graph'
 import { addBase, fetchAccountSeries, fetchStatuses, fetchStructure, finalize, ZERO, type DayPoint, type Metrics, type StructNode } from '../../../../../lib/meta/insights'
 import { accountTokens } from '../../../../../lib/meta/tokens'
@@ -71,7 +72,7 @@ async function clientCtx(ws: string, clientId: string): Promise<Ctx | { error: s
 const errText = (e: unknown) => (e instanceof MetaError ? e.message : 'Falha ao consultar a Meta.')
 
 export type MetricsResult =
-  | { ok: true; range: Range; prev: Range; current: Metrics; previous: Metrics; days: DayPoint[]; accounts: number; warnings: string[]; empty: boolean }
+  | { ok: true; range: Range; prev: Range; current: Metrics; previous: Metrics; days: DayPoint[]; accounts: number; warnings: string[]; empty: boolean; kinds: KindTotal[]; prevKinds: KindTotal[] }
   | { ok: false; error: string }
 
 export async function clientMetricsAction(ws: string, clientId: string, input: unknown): Promise<MetricsResult> {
@@ -86,13 +87,26 @@ export async function clientMetricsAction(ws: string, clientId: string, input: u
   let cur = { ...ZERO }
   let prev = { ...ZERO }
   const byDay = new Map<string, DayPoint>()
+  const camps: CampaignSummary[] = []
+  const prevCamps: CampaignSummary[] = []
   let okCount = 0
   await Promise.all(
     ctx.accounts.map(async (a) => {
       const token = ctx.tokenFor(a)
       if (!token) return void warnings.push(`${a.name}: sem conexão ativa com o Facebook.`)
       try {
-        const [c, p] = await Promise.all([fetchAccountSeries(token, a.external_account_id, r.cur.since, r.cur.until), fetchAccountSeries(token, a.external_account_id, r.prev.since, r.prev.until)])
+        const [c, p, cc, pc] = await Promise.all([
+          fetchAccountSeries(token, a.external_account_id, r.cur.since, r.cur.until),
+          fetchAccountSeries(token, a.external_account_id, r.prev.since, r.prev.until),
+          // Resultado de cada campanha pelo PRÓPRIO objetivo (vendas, conversas, tráfego, engajamento…).
+          fetchCampaignResults(token, a.external_account_id, r.cur.since, r.cur.until).catch((e) => {
+            warnings.push(`${a.name}: resultados por objetivo não lidos (${errText(e)})`)
+            return [] as CampaignSummary[]
+          }),
+          fetchCampaignResults(token, a.external_account_id, r.prev.since, r.prev.until).catch(() => [] as CampaignSummary[]),
+        ])
+        camps.push(...cc)
+        prevCamps.push(...pc)
         cur = addBase(cur, c.totals)
         prev = addBase(prev, p.totals)
         for (const d of c.days) {
@@ -113,7 +127,7 @@ export async function clientMetricsAction(ws: string, clientId: string, input: u
   if (ctx.accounts.length > 1) warnings.push('Alcance somado entre contas (pessoas podem se repetir).')
   // Sem gasto e sem impressão = a Meta não registrou entrega no período (diferente de erro).
   const empty = cur.spend === 0 && cur.impressions === 0
-  return { ok: true, range: r.cur, prev: r.prev, current: finalize(cur), previous: finalize(prev), days, accounts: okCount, warnings, empty }
+  return { ok: true, range: r.cur, prev: r.prev, current: finalize(cur), previous: finalize(prev), days, accounts: okCount, warnings, empty, kinds: totalsByKind(camps), prevKinds: totalsByKind(prevCamps) }
 }
 
 export type StructureResult = { ok: true; range: Range; campaigns: StructNode[]; warnings: string[] } | { ok: false; error: string }

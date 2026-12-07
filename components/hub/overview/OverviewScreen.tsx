@@ -1093,27 +1093,18 @@ export function OverviewScreen({
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">{(client.purchases ?? 0) > 0 ? client.purchases : '—'}</p>
                             <p className="mt-0.5 truncate text-[10px] text-[#86827D]">
-                              {(client.purchases ?? 0) > 0 ? 'compras no pixel' : 'sem compras de vendas'}
+                              {(client.purchases ?? 0) > 0 ? 'compras no pixel' : runsSales(client) ? 'sem compras de vendas' : 'não roda vendas'}
                             </p>
                           </div>
                         )}
                         {id === 'ticket' && (
                           <div className="min-w-0" title="Valor de conversão ÷ compras do pixel (campanhas de vendas)">
                             <p className="truncate font-mono text-[13px] font-bold tabular-nums text-[#F7F5F1]">{client.ticket == null ? '—' : formatBRL(client.ticket)}</p>
-                            <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{client.ticket == null ? 'sem compras de vendas' : 'por compra'}</p>
+                            <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{client.ticket != null ? 'por compra' : runsSales(client) ? 'sem compras de vendas' : 'não roda vendas'}</p>
                           </div>
                         )}
                         {id === 'results' && <ResultsCell client={client} onOpen={() => setResultsFor(client)} />}
-                        {id === 'cpr' && (
-                          <div className="min-w-0">
-                            <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">
-                              {client.costPerResult == null ? '—' : formatBRL(client.costPerResult)}
-                            </p>
-                            <p className="mt-0.5 truncate text-[10px] text-[#86827D]">
-                              {(client.purchases ?? 0) > 0 ? `${client.purchases} compra(s) no pixel` : 'sem compras de vendas'}
-                            </p>
-                          </div>
-                        )}
+                        {id === 'cpr' && <CostCell client={client} />}
                         {id === 'termination' && <TerminationCell client={client} />}
                         {id === 'lastChange' && (
                           <div>
@@ -1893,6 +1884,32 @@ function TagsModal({
   )
 }
 
+const runsSales = (client: MockClient) => (client.campaigns ?? []).some((c) => c.kind === 'sales')
+
+/** Custo por resultado de CADA objetivo que o cliente roda (compra, conversa, visita, engajamento…). */
+function CostCell({ client }: { client: MockClient }) {
+  const kinds = totalsByKind(client.campaigns ?? []).filter((t) => kindCost(t) != null)
+  if (!kinds.length) {
+    return (
+      <div className="min-w-0">
+        <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">{client.costPerResult == null ? '—' : formatBRL(client.costPerResult)}</p>
+        <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{(client.purchases ?? 0) > 0 ? `${client.purchases} compra(s) no pixel` : 'sem resultados no período'}</p>
+      </div>
+    )
+  }
+  return (
+    <div className="min-w-0">
+      {kinds.slice(0, 4).map((t) => (
+        <p key={t.kind} className="truncate text-[12px] leading-[18px] text-[#DCD8D1]" title={KIND_LABEL[t.kind].cost}>
+          <span className="mr-1">{KIND_LABEL[t.kind].emoji}</span>
+          <b className="tabular-nums text-[#F7F5F1]">{formatBRL(kindCost(t)!)}</b>
+          <span className="text-[#8E8A86]"> {KIND_LABEL[t.kind].cost.replace(/^Custo /, '').toLowerCase()}</span>
+        </p>
+      ))}
+    </div>
+  )
+}
+
 /** Resultados do período por tipo de campanha (maior gasto primeiro) + atalho para ver campanha a campanha. */
 function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => void }) {
   const list = client.campaigns ?? []
@@ -1900,7 +1917,7 @@ function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => voi
   const kinds = totalsByKind(list)
   return (
     <button type="button" onClick={onOpen} className="block w-full min-w-0 rounded-md text-left hover:bg-white/[0.03]" title="Ver o resultado de cada campanha">
-      {kinds.slice(0, 2).map((t) => {
+      {kinds.slice(0, 3).map((t) => {
         const cost = kindCost(t)
         const lbl = KIND_LABEL[t.kind]
         return (
@@ -1916,7 +1933,7 @@ function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => voi
         )
       })}
       <p className="mt-0.5 truncate text-[10px] font-semibold text-[#F0333D]">
-        {list.length} campanha(s){kinds.length > 2 ? ` · +${kinds.length - 2} tipo(s)` : ''} · ver detalhes
+        {list.length} campanha(s){kinds.length > 3 ? ` · +${kinds.length - 3} objetivo(s)` : ''} · ver detalhes
       </p>
     </button>
   )
