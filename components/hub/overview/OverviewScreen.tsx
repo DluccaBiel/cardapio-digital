@@ -411,9 +411,11 @@ export function OverviewScreen({
     if (useSynced || !rangeData || rangeData.key !== rangeKey) return baseClients
     return baseClients.map((client) => {
       const m = rangeData.byId[client.id]
-      if (!m) return { ...client, spendMonth: 0, salesSpend: 0, salesRevenue: 0, purchases: 0, roas: null, costPerResult: null, ticket: null, campaigns: [] }
+      if (!m) return { ...client, spendMonth: 0, salesSpend: 0, salesRevenue: 0, purchases: 0, roas: null, costPerResult: null, ticket: null, campaigns: [], dataState: 'empty' as const, dataError: null }
       return {
         ...client,
+        dataState: m.state,
+        dataError: m.error ?? null,
         spendMonth: Math.round(m.spend * 100) / 100,
         salesSpend: m.spend,
         salesRevenue: Math.round(m.revenue * 100) / 100,
@@ -1051,10 +1053,21 @@ export function OverviewScreen({
                         )}
                         {id === 'spend' && (
                           <div className="min-w-0">
-                            <p className="truncate text-[14px] font-semibold tabular-nums text-[#F7F5F1]">
-                              {client.balance === null && client.spendMonth === 0 ? '—' : formatBRL(client.spendMonth)}
-                            </p>
-                            {client.balance !== null && (
+                            {client.dataState === 'error' ? (
+                              <p className="truncate text-[12px] font-semibold text-[#FF8A90]" title={client.dataError ?? undefined}>
+                                Erro ao ler a Meta
+                              </p>
+                            ) : client.dataState === 'empty' && client.spendMonth === 0 ? (
+                              <p className="truncate text-[12px] font-semibold text-[#86827D]" title="A Meta não tem entrega nesse período">
+                                {client.accountsCount ? 'Sem dados no período' : '—'}
+                              </p>
+                            ) : (
+                              <p className="truncate text-[14px] font-semibold tabular-nums text-[#F7F5F1]">{formatBRL(client.spendMonth)}</p>
+                            )}
+                            {client.dataState === 'error' && client.spendMonth > 0 && (
+                              <p className="mt-0.5 truncate text-[10px] text-[#86827D]">Última leitura: {formatBRL(client.spendMonth)}</p>
+                            )}
+                            {client.balance !== null && client.dataState !== 'error' && (
                               <p className="mt-0.5 truncate text-[10px] text-[#86827D]">Ontem: {formatBRL(client.spendYesterday)}</p>
                             )}
                           </div>

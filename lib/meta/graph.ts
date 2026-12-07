@@ -196,7 +196,37 @@ function safePath(url: string): string {
 
 const GRAPH_TIMEOUT_MS = 60_000
 
+/** Erros passageiros da Meta (limite de chamadas, instabilidade): vale esperar e tentar de novo. */
+export const TRANSIENT_META_CODES = new Set([1, 2, 4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014])
+export const isTransientMeta = (status: number, code: number) => status >= 500 || TRANSIENT_META_CODES.has(code)
+const RETRY_WAIT_MS = [2_000, 6_000]
+
+/** GET na Graph API; limite de chamadas/instabilidade da Meta → espera e tenta de novo (até 2 vezes). */
 export async function graphGet<T = any>(url: string): Promise<T> {
+  for (let i = 0; ; i += 1) {
+    try {
+      return await graphGetOnce<T>(url)
+    } catch (e) {
+      const transient = e instanceof MetaError && (e as MetaError & { transient?: boolean }).transient
+      if (!transient || i >= RETRY_WAIT_MS.length) throw e
+      await new Promise((r) => setTimeout(r, RETRY_WAIT_MS[i]))
+    }
+  }
+}
+
+/** Todas as páginas de um edge (só segue paging.next da própria Graph API). */
+export async function graphList<T>(url: string, maxPages = 10): Promise<T[]> {
+  const out: T[] = []
+  let next: string | undefined = url
+  for (let p = 0; next && p < maxPages; p += 1) {
+    const page: { data?: T[]; paging?: { next?: string } } = await graphGet(next)
+    out.push(...(page.data ?? []))
+    next = isGraphUrl(page.paging?.next) ? page.paging!.next : undefined
+  }
+  return out
+}
+
+async function graphGetOnce<T = any>(url: string): Promise<T> {
   let res: Response | undefined
   let lastErr: unknown
   // Até 2 tentativas: a Graph API às vezes demora/derruba a conexão em consultas grandes.
@@ -228,7 +258,9 @@ export async function graphGet<T = any>(url: string): Promise<T> {
       : code === 100 ? 'Portfólio ou conta inválida ou sem acesso.'
       : code === 4 || code === 17 || code === 613 ? 'Limite de chamadas da Meta atingido. Tente de novo em alguns minutos.'
       : `Meta respondeu erro ${code}.`
-    throw new MetaError(hint, code)
+    const err = new MetaError(hint, code) as MetaError & { transient?: boolean }
+    err.transient = isTransientMeta(res.status, code)
+    throw err
   }
   return json
 }

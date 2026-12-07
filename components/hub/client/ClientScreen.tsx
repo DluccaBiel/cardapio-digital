@@ -511,6 +511,11 @@ function MetricsPanel({ result, loading }: { result: MetricsResult | null; loadi
         ))}
       </div>
 
+      {result.empty && (
+        <p className="rounded-[10px] border border-[#2A2A2E] bg-[#111113] px-4 py-3 text-[13px] text-[#AFAAA3]">
+          Sem dados nesse período: a Meta não registrou entrega nas contas deste cliente. Os zeros acima não são erro.
+        </p>
+      )}
       <DailyChart days={result.days} />
       <Warnings list={result.warnings} />
     </div>

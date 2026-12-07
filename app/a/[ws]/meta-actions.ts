@@ -127,7 +127,8 @@ export async function disconnectMetaAction(ws: string, connectionId: string): Pr
   return { ok: true }
 }
 
-export type RangeMetrics = Record<string, { spend: number; revenue: number; purchases: number; campaigns: CampaignSummary[] }>
+/** state: ok = tem dados · empty = a Meta não tem nada no período · error = não consegui ler (motivo em `error`). */
+export type RangeMetrics = Record<string, { spend: number; revenue: number; purchases: number; campaigns: CampaignSummary[]; state: 'ok' | 'empty' | 'error'; error?: string }>
 
 /**
  * Métricas de gasto / valor de conversão / compras de um período exato (Visão geral),
@@ -150,22 +151,28 @@ export async function loadRangeMetricsAction(ws: string, since: string, until: s
           const row = rows[next++]!
           const token = tokenFor(row)
           const key = (row.client_id as string | null) ?? `conta:${row.id}`
-          byId[key] ??= { spend: 0, revenue: 0, purchases: 0, campaigns: [] }
+          byId[key] ??= { spend: 0, revenue: 0, purchases: 0, campaigns: [], state: 'empty' }
+          const fail = (msg: string) => {
+            errors.push(`${row.name}: ${msg}`)
+            byId[key]!.state = 'error'
+            byId[key]!.error = `${row.name}: ${msg}`
+          }
           if (!token) {
-            errors.push(`${row.name}: sem conexão ativa com o Facebook.`)
+            fail('sem conexão ativa com o Facebook.')
             continue
           }
           try {
             const [t, camps] = await Promise.all([
               fetchAccountTotals(token, row.external_account_id as string, since, until),
-              fetchCampaignResults(token, row.external_account_id as string, since, until).catch(() => [] as CampaignSummary[]),
+              fetchCampaignResults(token, row.external_account_id as string, since, until),
             ])
+            if (t.hasData && byId[key].state === 'empty') byId[key].state = 'ok'
             byId[key].campaigns.push(...camps)
             byId[key].spend += t.spend
             byId[key].revenue += t.revenue
             byId[key].purchases += t.purchases
           } catch (e) {
-            errors.push(`${row.name}: ${e instanceof MetaError ? e.message : 'falha ao consultar a Meta'}`)
+            fail(e instanceof MetaError ? e.message : 'falha ao consultar a Meta')
           }
         }
       }),

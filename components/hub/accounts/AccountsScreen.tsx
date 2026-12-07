@@ -357,7 +357,16 @@ export function AccountsScreen({
                     </div>
                   </td>
                   <td className="h-[84px] px-4 py-0 align-middle text-[13px] font-bold tabular-nums text-[#F7F5F1]">
-                    {formatBRL(account.spendTotal)}
+                    {account.syncError ? (
+                      <span title={account.syncError} className="block text-[12px] text-[#FF8A90]">
+                        Erro ao ler a Meta
+                        {account.spendTotal > 0 && <span className="block text-[10px] font-normal text-[#86827D]">Última leitura: {formatBRL(account.spendTotal)}</span>}
+                      </span>
+                    ) : account.spendTotal === 0 ? (
+                      <span className="text-[12px] font-semibold text-[#86827D]">Sem dados no mês</span>
+                    ) : (
+                      formatBRL(account.spendTotal)
+                    )}
                   </td>
                   <td className="h-[84px] px-4 py-0 align-middle">
                     <span className="flex items-center gap-1.5 text-[11px] text-[#8E8A86]">
