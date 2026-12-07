@@ -296,7 +296,10 @@ export async function fetchStructure(token: string, actId: string, since: string
 
   return sortNodes(
     campaigns.map((c) => {
-      const kind = classifyCampaign(c.objective, goals.get(c.id)?.g, goals.get(c.id)?.d)
+      const cb = baseByCampaign.get(c.id)
+      let kind = classifyCampaign(c.objective, goals.get(c.id)?.g, goals.get(c.id)?.d)
+      // Mesmo critério da Visão geral: "vendas" sem compra/visita ao site e com conversas = mensagens.
+      if (kind === 'sales' && cb && cb.purchases === 0 && cb.landingViews === 0 && cb.conversations >= 3) kind = 'messages'
       return {
       id: c.id,
       level: 'campaign' as const,

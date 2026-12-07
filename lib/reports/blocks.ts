@@ -40,7 +40,9 @@ export function classifyCampaign(objective: string | null | undefined, goals: st
   const o = String(objective ?? '').toUpperCase()
   const g = goals.map((x) => String(x).toUpperCase())
   const d = destinations.map((x) => String(x).toUpperCase())
-  if (['OUTCOME_SALES', 'CONVERSIONS', 'PRODUCT_CATALOG_SALES'].includes(o)) return 'sales'
+  const messaging = g.includes('CONVERSATIONS') || (d.length > 0 && d.every((x) => MESSAGING_DEST.test(x)))
+  // Objetivo "Vendas" com destino WhatsApp/Direct/Messenger (otimizado para conversas) mede CONVERSAS, não compras.
+  if (['OUTCOME_SALES', 'CONVERSIONS', 'PRODUCT_CATALOG_SALES'].includes(o)) return messaging ? 'messages' : 'sales'
   if (o === 'MESSAGES' || g.includes('CONVERSATIONS') || d.some((x) => MESSAGING_DEST.test(x))) return 'messages'
   if (g.some((x) => PROFILE_GOALS.has(x)) || d.includes('INSTAGRAM_PROFILE') || d.includes('INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE')) return 'profile'
   if (['OUTCOME_LEADS', 'LEAD_GENERATION'].includes(o)) return 'leads'
@@ -48,6 +50,18 @@ export function classifyCampaign(objective: string | null | undefined, goals: st
   if (['OUTCOME_ENGAGEMENT', 'POST_ENGAGEMENT', 'PAGE_LIKES', 'VIDEO_VIEWS', 'EVENT_RESPONSES'].includes(o)) return 'engagement'
   if (['OUTCOME_AWARENESS', 'REACH', 'BRAND_AWARENESS'].includes(o)) return 'awareness'
   return 'other'
+}
+
+/**
+ * Confere o tipo com o que a campanha ENTREGOU: "vendas" sem nenhuma compra/visita ao site e com conversas
+ * iniciadas (≥ 3) é campanha de mensagens (ex.: Vendas com destino WhatsApp quando a Meta não informa o destino).
+ */
+export function refineKind(kind: Kind, r: Raw | undefined): Kind {
+  if (kind !== 'sales' || !r) return kind
+  const purchases = firstAction(r.actions, PURCHASE)
+  const conversations = firstAction(r.actions, MESSAGES)
+  const siteVisits = firstAction(r.actions, ['landing_page_view'])
+  return purchases === 0 && siteVisits === 0 && conversations >= 3 ? 'messages' : kind
 }
 
 export type Raw = {
