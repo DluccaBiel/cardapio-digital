@@ -43,6 +43,7 @@ type AccountRow = {
   /** Correção manual de Pix/cartão (null = o que a Meta informa). */
   funding_override?: string | null
   campaign_results?: unknown
+  sync_error?: string | null
 }
 
 const SITUATION: Record<string, Situation> = { ativo: 'ativo', pausado: 'stand_by', encerrado: 'churn' }
@@ -116,11 +117,15 @@ function aggregate(base: Base, all: AccountRow[], fallbackChange: string): MockC
   const changes = accounts.map((a) => a.last_change_at ?? a.last_synced_at).filter((v): v is string => !!v).sort()
   const activeAdsets = sum((a) => a.active_adsets)
   const anyActive = accounts.some((a) => a.status === 'active')
+  const failed = accounts.filter((a) => a.sync_error)
+  const dataState: MockClient['dataState'] = failed.length ? 'error' : spendMonth > 0 ? 'ok' : 'empty'
 
   return {
     ...base,
     spendMonth,
     spendYesterday,
+    dataState,
+    dataError: failed.length ? failed.map((a) => `${a.name}: ${a.sync_error}`).join(' · ').slice(0, 400) : null,
     balance,
     daysLeft,
     termination: ends.length ? spDay(ends[0]!) : null,
@@ -157,7 +162,7 @@ const EMPTY_OPS = {
 
 export async function loadOverview(db: SupabaseClient, workspaceId: string): Promise<{ clients: MockClient[]; tags: MockTag[]; lastSyncedAt: string | null }> {
   const accountsMeta =
-    'id, client_id, name, status, account_type, balance, spend_month, spend_yesterday, spend_7d, revenue_month, ends_at, runs_continuously, last_change_at, active_adsets, is_watched, last_synced_at, owner_business_name'
+    'id, client_id, name, status, account_type, balance, spend_month, spend_yesterday, spend_7d, revenue_month, ends_at, runs_continuously, last_change_at, active_adsets, is_watched, last_synced_at, owner_business_name, sync_error'
   const accountsFull = `${accountsMeta}, funding_kind, unbilled_amount, sales_spend_month, sales_revenue_month, sales_purchases_month`
   const accountsNewest = `${accountsFull}, funding_override, campaign_results`
   const accountsBasic = 'id, client_id, name, status, account_type, balance, spend_month, is_watched, last_synced_at, owner_business_name'

@@ -6,7 +6,7 @@
  *   META_APP_SECRET   segredo do app (secret)
  */
 import { brand } from '@undercut/brand'
-import { authParams, dialogBase, graphBase, graphGet, graphVersion, isGraphUrl, MetaError } from './graph'
+import { authParams, dialogBase, graphBase, graphGet, graphList, graphVersion, isGraphUrl, MetaError } from './graph'
 import { summarizeCampaigns, type AdsetGoal, type CampaignInsightRow, type CampaignSummary } from '../reports/campaign-results'
 
 // ads_management + páginas + Instagram: Onboard (criar campanhas pausadas e usar posts do Instagram).
@@ -101,9 +101,15 @@ export function firstPurchase(list: ActionValue[] | undefined): number {
 }
 
 /** Data (YYYY-MM-DD) no fuso de São Paulo, deslocada em dias. */
-export function spDate(offsetDays = 0, base = new Date()): string {
+/** yyyy-mm-dd no fuso indicado (padrão São Paulo). A Meta conta os dias no fuso da CONTA de anúncio. */
+export function spDate(offsetDays = 0, base = new Date(), timeZone = 'America/Sao_Paulo'): string {
   const d = new Date(base.getTime() + offsetDays * 86_400_000)
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  const fmt = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  try {
+    return fmt(timeZone)
+  } catch {
+    return fmt('America/Sao_Paulo') // fuso desconhecido
+  }
 }
 
 export type AccountEnrichment = {
@@ -146,12 +152,10 @@ const ADSET_GOAL_FIELDS = 'campaign_id,optimization_goal,destination_type'
 /** Resultados por campanha de um período (Visão geral com período escolhido). */
 export async function fetchCampaignResults(token: string, actId: string, since: string, until: string): Promise<CampaignSummary[]> {
   const [rows, adsets] = await Promise.all([
-    graphGet<{ data?: CampaignInsight[] }>(
-      `${G()}/${actId}/insights?${authParams(token, { level: 'campaign', fields: CAMPAIGN_FIELDS, time_range: JSON.stringify({ since, until }), limit: '500' })}`,
-    ),
-    graphGet<{ data?: AdsetGoal[] }>(`${G()}/${actId}/adsets?${authParams(token, { fields: ADSET_GOAL_FIELDS, limit: '300' })}`).catch(() => ({ data: [] as AdsetGoal[] })),
+    graphList<CampaignInsight>(`${G()}/${actId}/insights?${authParams(token, { level: 'campaign', fields: CAMPAIGN_FIELDS, time_range: JSON.stringify({ since, until }), limit: '500' })}`, 4),
+    graphList<AdsetGoal>(`${G()}/${actId}/adsets?${authParams(token, { fields: ADSET_GOAL_FIELDS, limit: '200' })}`, 10),
   ])
-  return summarizeCampaigns(rows.data ?? [], adsets.data ?? [])
+  return summarizeCampaigns(rows, adsets)
 }
 
 /** Soma do mês só das campanhas de vendas que tiveram compra no pixel. */
@@ -173,37 +177,45 @@ export function summarizeSales(rows: CampaignInsight[]): { spend: number; revenu
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-export async function enrichAccount(token: string, actId: string): Promise<AccountEnrichment> {
-  const today = spDate(0)
+export async function enrichAccount(token: string, actId: string, timeZone?: string | null): Promise<AccountEnrichment> {
+  const tz = timeZone || 'America/Sao_Paulo'
+  const now = new Date()
+  const today = spDate(0, now, tz)
   const monthStart = `${today.slice(0, 8)}01`
-  const weekStart = spDate(-7)
-  const yesterday = spDate(-1)
+  const weekStart = spDate(-7, now, tz)
+  const yesterday = spDate(-1, now, tz)
   const since = monthStart < weekStart ? monthStart : weekStart
 
-  const [insights, adsets, campaigns] = await Promise.all([
-    graphGet<{ data?: { date_start: string; spend?: string; action_values?: ActionValue[] }[] }>(
+  // Todas as páginas (contas com muitos conjuntos/campanhas não ficam pela metade). Erro aqui = erro da conta
+  // (nada de "R$ 0" inventado): quem chama guarda o motivo e mantém os números anteriores.
+  const [insightRows, adsetRows, campaignRows] = await Promise.all([
+    graphList<{ date_start: string; spend?: string; action_values?: ActionValue[] }>(
       `${G()}/${actId}/insights?${authParams(token, {
         fields: 'spend,action_values',
         time_range: JSON.stringify({ since, until: today }),
         time_increment: '1',
         limit: '62',
       })}`,
+      3,
     ),
-    graphGet<{ data?: ({ end_time?: string; updated_time?: string; effective_status?: string } & AdsetGoal)[] }>(
+    graphList<{ end_time?: string; updated_time?: string; effective_status?: string } & AdsetGoal>(
       `${G()}/${actId}/adsets?${authParams(token, { fields: `end_time,updated_time,effective_status,${ADSET_GOAL_FIELDS}`, limit: '200' })}`,
+      10,
     ),
-    // Campanhas do mês (para separar as de vendas com pixel). Falha aqui não derruba o resto.
-    graphGet<{ data?: CampaignInsight[] }>(
+    graphList<CampaignInsight>(
       `${G()}/${actId}/insights?${authParams(token, {
         level: 'campaign',
         fields: CAMPAIGN_FIELDS,
         time_range: JSON.stringify({ since: monthStart, until: today }),
         limit: '500',
       })}`,
-    ).catch(() => ({ data: [] as CampaignInsight[] })),
+      4,
+    ),
   ])
-  const sales = summarizeSales(campaigns.data ?? [])
-  const campaign_results = summarizeCampaigns(campaigns.data ?? [], adsets.data ?? [])
+  const insights = { data: insightRows }
+  const adsets = { data: adsetRows }
+  const sales = summarizeSales(campaignRows)
+  const campaign_results = summarizeCampaigns(campaignRows, adsetRows)
 
   let spend_month = 0
   let spend_yesterday = 0

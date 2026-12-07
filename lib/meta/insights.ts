@@ -168,10 +168,11 @@ const INSIGHT_FIELDS = 'spend,impressions,reach,inline_link_clicks,actions,actio
 export type DayPoint = Base & { date: string }
 
 /** Só os totais do período (1 chamada) — usado na Visão geral. */
-export async function fetchAccountTotals(token: string, actId: string, since: string, until: string): Promise<Base> {
+export async function fetchAccountTotals(token: string, actId: string, since: string, until: string): Promise<Base & { hasData: boolean }> {
   const range = JSON.stringify({ since, until })
   const res = await graphGet<{ data?: RawInsight[] }>(`${G()}/${actId}/insights?${authParams(token, { fields: INSIGHT_FIELDS, time_range: range })}`)
-  return toBase(res.data?.[0])
+  // Sem linha = a Meta não tem entrega nesse período (≠ erro).
+  return { ...toBase(res.data?.[0]), hasData: Boolean(res.data?.length) }
 }
 
 /** Totais do período (com alcance real) + série diária de uma conta. */

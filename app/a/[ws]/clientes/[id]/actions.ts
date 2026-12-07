@@ -71,7 +71,7 @@ async function clientCtx(ws: string, clientId: string): Promise<Ctx | { error: s
 const errText = (e: unknown) => (e instanceof MetaError ? e.message : 'Falha ao consultar a Meta.')
 
 export type MetricsResult =
-  | { ok: true; range: Range; prev: Range; current: Metrics; previous: Metrics; days: DayPoint[]; accounts: number; warnings: string[] }
+  | { ok: true; range: Range; prev: Range; current: Metrics; previous: Metrics; days: DayPoint[]; accounts: number; warnings: string[]; empty: boolean }
   | { ok: false; error: string }
 
 export async function clientMetricsAction(ws: string, clientId: string, input: unknown): Promise<MetricsResult> {
@@ -111,7 +111,9 @@ export async function clientMetricsAction(ws: string, clientId: string, input: u
   const days: DayPoint[] = []
   for (let d = r.cur.since; d <= r.cur.until; d = shift(d, 1)) days.push(byDay.get(d) ?? { date: d, ...ZERO })
   if (ctx.accounts.length > 1) warnings.push('Alcance somado entre contas (pessoas podem se repetir).')
-  return { ok: true, range: r.cur, prev: r.prev, current: finalize(cur), previous: finalize(prev), days, accounts: okCount, warnings }
+  // Sem gasto e sem impressão = a Meta não registrou entrega no período (diferente de erro).
+  const empty = cur.spend === 0 && cur.impressions === 0
+  return { ok: true, range: r.cur, prev: r.prev, current: finalize(cur), previous: finalize(prev), days, accounts: okCount, warnings, empty }
 }
 
 export type StructureResult = { ok: true; range: Range; campaigns: StructNode[]; warnings: string[] } | { ok: false; error: string }

@@ -18,6 +18,9 @@ export type MockClient = {
   segment: string
   situation: Situation
   tags: MockTag[]
+  /** Dados da Meta: ok · empty (nenhuma entrega no período) · error (não consegui ler; motivo em dataError). */
+  dataState?: 'ok' | 'empty' | 'error'
+  dataError?: string | null
   /** Gasto no mês corrente (R$) — soma das contas acompanhadas. */
   spendMonth: number
   /** Gasto de ontem (R$) — linha secundária da coluna. */
@@ -72,6 +75,8 @@ export type MockClient = {
 }
 
 export type MockAdAccount = {
+  /** Motivo de a Meta não ter sido lida por completo na última sincronização (null = ok). */
+  syncError?: string | null
   id: string
   externalId: string
   name: string | null

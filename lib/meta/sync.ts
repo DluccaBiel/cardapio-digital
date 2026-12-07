@@ -96,8 +96,9 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
   }
 
   // 2) Contas de cada portfólio + enriquecimento (só contas ativas)
-  type Row = MetaAdAccount & AccountEnrichment & { meta_business_id: string | null }
+  type Row = MetaAdAccount & Partial<AccountEnrichment> & { meta_business_id: string | null; sync_error: string | null }
   const byExt = new Map<string, Row>()
+  const okSources: string[] = []
   let enriched = 0
 
   for (const src of sources) {
@@ -112,37 +113,23 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
     }
 
     const fresh = accounts.filter((a) => !byExt.has(a.external_account_id))
-    const details = await pool(fresh, 8, async (a) => {
-      if (a.status !== 'active') return null
-      try {
-        return await enrichAccount(src.token, a.external_account_id)
-      } catch {
-        return null // conta sem permissão de insights: mantém dados básicos
-      }
-    })
+    // Toda conta que não está encerrada é lida (inclusive com pagamento pendente/carência: ainda pode ter gasto).
+    const details = await pool(fresh, 6, (a) => readMetrics(src.token, a))
     fresh.forEach((a, i) => {
-      const extra = details[i]
-      if (extra) enriched += 1
-      // Todas as linhas do lote com as mesmas colunas (upsert em lote exige).
-      const base: AccountEnrichment = {
-        spend_month: a.spend_month,
-        spend_yesterday: 0,
-        spend_7d: 0,
-        revenue_month: 0,
-        roas_month: null,
-        ends_at: null,
-        runs_continuously: false,
-        last_change_at: null,
-        active_adsets: 0,
-        sales_spend_month: 0,
-        sales_revenue_month: 0,
-        sales_purchases_month: 0,
-        campaign_results: [],
+      const r = details[i]!
+      if ('extra' in r) {
+        enriched += 1
+        byExt.set(a.external_account_id, { ...a, ...r.extra, meta_business_id: src.metaBusinessId, sync_error: null })
+      } else {
+        // Falhou: NÃO grava zeros — mantém os números anteriores e mostra o motivo.
+        const { spend_month: _s, ...basic } = a
+        byExt.set(a.external_account_id, { ...(basic as MetaAdAccount), meta_business_id: src.metaBusinessId, sync_error: r.error })
+        errors.push(`${a.name}: ${r.error}`)
       }
-      byExt.set(a.external_account_id, { ...a, ...(extra ?? base), meta_business_id: src.metaBusinessId })
     })
 
     if (src.metaBusinessId) {
+      okSources.push(src.metaBusinessId)
       await db
         .from('meta_businesses')
         .update({ last_synced_at: now, accounts_count: accounts.length, sync_error: null })
@@ -170,11 +157,15 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
       client_id = (a.owner_business_name && clientByName.get(norm(a.owner_business_name))) || clientByName.get(norm(a.name)) || null
       if (client_id) linked += 1
     }
-    return { workspace_id: workspaceId, platform: 'meta' as const, ...a, client_id, last_synced_at: now, sync_error: null }
+    return { workspace_id: workspaceId, platform: 'meta' as const, ...a, client_id, last_synced_at: now }
   })
 
-  for (let i = 0; i < rows.length; i += 200) {
-    const batch = rows.slice(i, i + 200)
+  // Upsert em lote exige as mesmas colunas: contas lidas por completo e contas com falha vão em lotes separados.
+  const full = rows.filter((r) => r.sync_error === null)
+  const partial = rows.filter((r) => r.sync_error !== null)
+  const batches: (typeof rows)[] = []
+  for (const group of [full, partial]) for (let i = 0; i < group.length; i += 200) batches.push(group.slice(i, i + 200))
+  for (const batch of batches) {
     let { error } = await db.from('ad_accounts').upsert(batch, { onConflict: 'workspace_id,platform,external_account_id' })
     // Banco sem a migration 20261201120000 (campaign_results): salva o resto mesmo assim.
     if (error && missingResultsColumn(error)) {
@@ -183,7 +174,32 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
     if (error) throw new MetaError(`Não consegui salvar as contas (${error.code ?? 'erro'}). Confira se as migrations foram aplicadas.`)
   }
 
+  // Conta que sumiu de um portfólio lido com sucesso: avisa em vez de mostrar números velhos como se fossem de hoje.
+  if (okSources.length) {
+    await db
+      .from('ad_accounts')
+      .update({ sync_error: 'Não apareceu na última sincronização (acesso removido do portfólio?). Os números são da última leitura.' })
+      .eq('workspace_id', workspaceId)
+      .eq('platform', 'meta')
+      .in('meta_business_id', okSources)
+      .lt('last_synced_at', now)
+  }
+
   return { total: rows.length, created, updated: rows.length - created, linked, enriched, businesses: sources.length, errors, synced_at: now }
+}
+
+/** Conta encerrada (ou encerrando) na Meta: não tem o que ler. */
+const CLOSED_STATUS = new Set([100, 101])
+
+/** Métricas de uma conta. Falha vira motivo legível (nunca zeros inventados). */
+export async function readMetrics(token: string, a: Pick<MetaAdAccount, 'external_account_id' | 'account_status_code' | 'timezone' | 'spend_month'>): Promise<{ extra: AccountEnrichment } | { error: string }> {
+  if (CLOSED_STATUS.has(a.account_status_code ?? -1)) return { extra: { ...EMPTY_ENRICHMENT, spend_month: a.spend_month } }
+  try {
+    return { extra: await enrichAccount(token, a.external_account_id, a.timezone) }
+  } catch (e) {
+    const msg = e instanceof MetaError ? e.message : 'falha ao consultar a Meta'
+    return { error: `Métricas não lidas: ${msg}`.slice(0, 300) }
+  }
 }
 
 const EMPTY_ENRICHMENT: AccountEnrichment = {
@@ -224,9 +240,11 @@ export async function refreshWatchedMeta(db: SupabaseClient, workspaceId: string
     }
     try {
       const acc = await fetchAdAccount(token, graphVersion(), row.external_account_id as string)
-      const extra = acc.status === 'active' ? await enrichAccount(token, acc.external_account_id).catch(() => null) : EMPTY_ENRICHMENT
-      const { access_kind: _a, owner_business_id: _b, ...fields } = acc
-      const patch = { ...fields, ...(extra ?? {}), last_synced_at: now, sync_error: null }
+      const r = await readMetrics(token, acc)
+      const { access_kind: _a, owner_business_id: _b, spend_month: _s, ...fields } = acc
+      // Falha nas métricas: atualiza saldo/status, mantém os números anteriores e mostra o motivo.
+      const patch = 'extra' in r ? { ...fields, ...r.extra, last_synced_at: now, sync_error: null } : { ...fields, last_synced_at: now, sync_error: r.error }
+      if ('error' in r) errors.push(`${row.name}: ${r.error}`)
       const save = (p: Record<string, unknown>) => db.from('ad_accounts').update(p).eq('workspace_id', workspaceId).eq('id', row.id)
       let { error } = await save(patch)
       if (error && missingResultsColumn(error)) ({ error } = await save(withoutResults(patch)))
