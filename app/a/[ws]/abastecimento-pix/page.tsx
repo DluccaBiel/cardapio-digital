@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { PixScreen, type TopupView } from '../../../../components/hub/pix/PixScreen'
-import { managedAccess } from '../../../../lib/access'
+import { pixAllowed } from '../../../../lib/access'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { ensureDaily, loadPixAccounts, TOPUP_FIELDS, type PixAccount } from '../../../../lib/pix/service'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
@@ -11,7 +11,7 @@ export const metadata = { title: 'Undercut — Abastecimento PIX' }
 
 export default async function PixPage({ params }: { params: { ws: string } }) {
   const workspace = await getWorkspaceBySlug(params.ws)
-  if (!workspace || !['owner', 'coordenador'].includes(workspace.role) || (await managedAccess(workspace.id))) notFound()
+  if (!workspace || !['owner', 'coordenador'].includes(workspace.role) || !(await pixAllowed(workspace.id))) notFound()
   const db = createAdminClient() // papel conferido acima; toda consulta filtra pelo workspace
 
   let accounts: PixAccount[] = []

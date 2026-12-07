@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { createAccessAction, newAccessLinkAction, newAccessPasswordAction, setAccessBlockedAction, updateAccessAction } from '@/app/a/[ws]/configuracoes/access-actions'
 import { Modal } from '@/components/hub/ui'
-import { ACCESS_MENUS } from '@/lib/access-menus'
+import { ACCESS_MENUS, GESTOR_MENUS } from '@/lib/access-menus'
 
 export type SettingsAccess = {
   id: string
@@ -114,7 +114,7 @@ export function AccessPanel({ ws, accesses, clients, flash }: { ws: string; acce
       {/* Janelas fora da seção animada: o efeito de entrada prenderia o "fixed" nela. */}
       {editing && (
         <AccessForm
-          initial={editing === 'new' ? { label: '', canEdit: true, menus: ['visao-geral', 'contas', 'relatorios'], clients: [] } : editing}
+          initial={editing === 'new' ? { label: '', canEdit: true, menus: GESTOR_MENUS, clients: [] } : editing}
           clients={clients}
           busy={busy}
           isNew={editing === 'new'}
@@ -163,6 +163,10 @@ function AccessForm({ initial, clients, busy, isNew, onClose, onSave }: { initia
           <span className={`${legend} block`}>Nome da pessoa ou empresa</span>
           <input required minLength={2} maxLength={80} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} className="h-10 w-full rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-3 outline-none focus:border-[#D7141F]" />
         </label>
+        <div className="rounded-[8px] border border-[#2A2A2E] p-3">
+          <button type="button" className={btn} onClick={() => setF({ ...f, canEdit: true, menus: GESTOR_MENUS })}>Usar modelo Gestor</button>
+          <p className="mt-2 text-[12px] text-[#8E8A86]">Dashboard, contas de anúncio, abastecimento PIX e relatórios, com o Facebook e o WhatsApp dele. Você entra no workspace dele por "Abrir workspace".</p>
+        </div>
         <fieldset className="border-0 p-0">
           <legend className={legend}>O que ela pode fazer</legend>
           <label className="flex gap-2 py-1"><input type="radio" name="perm" checked={f.canEdit} onChange={() => setF({ ...f, canEdit: true })} /> Ver e editar (conecta o próprio Facebook)</label>

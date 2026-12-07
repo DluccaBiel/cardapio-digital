@@ -4,7 +4,7 @@ import { audit } from '@/lib/audit'
 import { err, ok, preflight, readJson } from '@/lib/api/http'
 import { detectExtensionSlug, LOGIN_EXTENSION_SLUGS, PLATFORM_LABEL, PIX_EXTENSION_SLUG, PLATFORM_OF, SDR_EXTENSION_SLUG, type ExtensionSlug } from '@/lib/api/extensions'
 import { generateApiKey, IFOOD_EXTENSION_SCOPES, PIX_EXTENSION_SCOPES, SDR_EXTENSION_SCOPES } from '@/lib/api/keys'
-import { managedAccess } from '@/lib/access'
+import { pixAllowed } from '@/lib/access'
 import { createAdminClient } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -77,8 +77,8 @@ export async function POST(req: Request) {
     return ok(req, { needs_workspace: true, workspaces: allowed.map((m) => ({ slug: m.ws.slug, name: m.ws.name })) })
   }
 
-  // Pix mexe com dinheiro: só dono/coordenador, e nunca em workspace de acesso.
-  if (isPix && (!['owner', 'coordenador'].includes(chosen.role) || (await managedAccess(chosen.ws.id)))) {
+  // Pix mexe com dinheiro: só dono/coordenador; em workspace de acesso, só gestor com o menu liberado pelo ADM.
+  if (isPix && (!['owner', 'coordenador'].includes(chosen.role) || !(await pixAllowed(chosen.ws.id)))) {
     return err(req, 'forbidden_scope', 'Somente dono ou coordenador usa a extensão do Abastecimento PIX.')
   }
 
