@@ -250,7 +250,9 @@ export async function whatsappTick(db: SupabaseClient, ws: string, deadline: num
     }
     // Alterna relatórios e disparos para nenhum dos dois ficar parado (disparos só com o menu ativo).
     // Pix aprovado vai na frente.
-    const did = (await sendNextPix(db, ws, name))
+    const pix = await sendNextPix(db, ws, name)
+    if (pix === 'busy') break // outra rodada está enviando: respeita os 20 s entre mensagens
+    const did = pix
       ? true
       : !DISPAROS_ENABLED
       ? await sendNextReport(db, ws, name)

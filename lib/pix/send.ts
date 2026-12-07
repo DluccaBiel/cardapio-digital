@@ -14,8 +14,25 @@ export async function pixTemplate(db: SupabaseClient, ws: string): Promise<strin
   return data?.message || DEFAULT_MESSAGE
 }
 
-/** Um abastecimento aprovado (o mais antigo). true = enviou ou tentou. */
-export async function sendNextPix(db: SupabaseClient, ws: string, name: string): Promise<boolean> {
+const GAP_MS = 20_000
+
+/**
+ * Vez de enviar: no máximo 1 Pix a cada 20 s por workspace, mesmo com várias rodadas ao mesmo tempo (OK na tela,
+ * tela aberta, relógio). A linha de pix_config é a trava: só quem consegue "carimbar" updated_at com ≥ 20 s envia.
+ */
+async function takeTurn(db: SupabaseClient, ws: string): Promise<boolean> {
+  await db.from('pix_config').upsert({ workspace_id: ws }, { onConflict: 'workspace_id', ignoreDuplicates: true })
+  const { data } = await db
+    .from('pix_config')
+    .update({ updated_at: new Date().toISOString() })
+    .eq('workspace_id', ws)
+    .lt('updated_at', new Date(Date.now() - GAP_MS).toISOString())
+    .select('workspace_id')
+  return Boolean(data?.length)
+}
+
+/** Um abastecimento aprovado (o mais antigo). true = enviou ou tentou · 'busy' = outra rodada está enviando agora. */
+export async function sendNextPix(db: SupabaseClient, ws: string, name: string): Promise<boolean | 'busy'> {
   await db
     .from('pix_topups')
     .update({ status: 'falhou', error: 'Envio interrompido. Confira no grupo se o Pix chegou antes de tentar de novo.' })
@@ -26,6 +43,7 @@ export async function sendNextPix(db: SupabaseClient, ws: string, name: string):
   const { data: next, error } = await db.from('pix_topups').select(TOPUP_FIELDS).eq('workspace_id', ws).eq('status', 'agendado').order('approved_at').limit(1)
   const t = error ? null : next?.[0]
   if (!t) return false
+  if (!(await takeTurn(db, ws))) return 'busy' // outra rodada acabou de enviar: esta para, a outra continua
   const { data: claimed } = await db.from('pix_topups').update({ status: 'enviando', error: null }).eq('workspace_id', ws).eq('id', t.id).eq('status', 'agendado').select('id')
   if (!claimed?.length) return false
   const save = (patch: Record<string, unknown>) => db.from('pix_topups').update(patch).eq('workspace_id', ws).eq('id', t.id)
