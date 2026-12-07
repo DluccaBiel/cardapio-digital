@@ -232,7 +232,8 @@ Fluxo padrão (nunca pular o preview):
 
 ### Rollback
 
-- Produção atual (07/12/2026, release/undercut-v0.29 — Pix: um abastecimento por conta por dia, trava de 20 s entre envios mesmo com rodadas simultâneas; extensão PIX v0.10.1 avisa na hora a falta de permissão de pagamento e espera no máx. 2 min): `https://orvia-2p1q22mtf-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Produção atual (07/12/2026, release/undercut-v0.30 — Acessos: modelo Gestor com Visão geral, Contas, Abastecimento PIX e Relatórios no workspace dele): `https://orvia-mny493ah8-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Anterior (rollback, 07/12/2026, release/undercut-v0.29 — Pix: um abastecimento por conta por dia, trava de 20 s entre envios mesmo com rodadas simultâneas; extensão PIX v0.10.1 avisa na hora a falta de permissão de pagamento e espera no máx. 2 min): `https://orvia-2p1q22mtf-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
 - Anterior (rollback, v0.28 republicada pelo vigia em 07/12 08:45): `https://orvia-3npf914fv-gabrieldluccaoliveira-4662s-projects.vercel.app`.
 - Anterior (06/12/2026, release/undercut-v0.28 — menu Onboard: campanhas Meta padronizadas, sempre pausadas): `https://orvia-6m135tuf9-gabrieldluccaoliveira-4662s-projects.vercel.app`. Migration `20261207120000_campaign_onboard.sql` aplicada após backup `%USERPROFILE%/undercut-backups/pre-onboard_2026-12-06_2015_{schema,data}.sql`; 59/59 tabelas com RLS. Rollback do código é seguro (tabelas novas ficam sem uso).
 - Anterior (rollback, 06/12/2026, release/undercut-v0.27 — envio religa a sessão salva do WhatsApp sem QR (`ensureOpen`); vigia `manter-whatsapp.ps1` no PC): `https://orvia-3houymu4k-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration. Obs.: o vigia faz `vercel redeploy` de produção sozinho quando o túnel muda — o deployment de produção mais recente pode ser um desses (mesmo código).
