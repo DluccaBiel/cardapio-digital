@@ -61,7 +61,7 @@ describe('POST /api/lp/lead', () => {
     expect(await r.json()).toEqual({ ok: true, whatsapp: true })
     expect(r.headers.get('access-control-allow-origin')).toBe(ORIGIN)
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ workspace_id: 'ws-1', phone: '61999991234', level: 'quente', budget: 'R$ 1 a 3 mil', utm: { utm_source: 'meta' } })
+    expect(rows[0]).toMatchObject({ workspace_id: 'ws-1', phone: '61999991234', level: 'A', score: 7, budget: 'R$ 1 a 3 mil', utm: { utm_source: 'meta' } })
     expect(rows[0].notified_at).toBeTruthy()
     expect(sent).toHaveLength(1)
     expect(sent[0]!.to).toBe('grp-IwTBR8I4QSn8PdXPjs9wgb@g.us')
