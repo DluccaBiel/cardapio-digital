@@ -133,6 +133,14 @@ export async function fetchGroups(name: string): Promise<EvoGroup[]> {
     .map((g) => ({ jid: g.id as string, name: String(g.subject ?? '').slice(0, 200), participants: Number(g.size ?? g.participants?.length ?? 0) || 0 }))
 }
 
+/** JID e nome do grupo a partir do código do link de convite (o número precisa ser participante para enviar). */
+export async function inviteInfo(name: string, code: string): Promise<{ jid: string; subject: string }> {
+  const r = await call<any>(`/group/inviteInfo/${enc(name)}?inviteCode=${enc(code)}`)
+  const jid = String(r?.id ?? r?.jid ?? '')
+  if (!/@g\.us$/.test(jid)) throw new EvolutionError('Link do grupo inválido ou expirado (LP_LEADS_GROUP).')
+  return { jid, subject: String(r?.subject ?? '').slice(0, 200) }
+}
+
 export async function sendText(name: string, number: string, text: string): Promise<void> {
   await call(`/message/sendText/${enc(name)}`, { method: 'POST', body: { number, text } })
 }

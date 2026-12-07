@@ -23,7 +23,8 @@ import {
 
 type ResearchResult = Extract<Awaited<ReturnType<typeof researchClientAction>>, { ok: true }>['data']
 
-export function ProspectScreen({ ws, clients, missingColumns, radar }: { ws: string; clients: ProspectClient[]; missingColumns: boolean; radar?: ReactNode }) {
+export function ProspectScreen({ ws, clients, missingColumns, radar, adLeads, adLeadsNew = 0 }: { ws: string; clients: ProspectClient[]; missingColumns: boolean; radar?: ReactNode; adLeads?: ReactNode; adLeadsNew?: number }) {
+  const [tab, setTab] = useState<'anuncios' | 'fria'>(adLeads ? 'anuncios' : 'fria')
   const [niche, setNiche] = useState<NicheFilter>('all')
   const [status, setStatus] = useState<'all' | ProspectClient['status']>('all')
   const [site, setSite] = useState<TriState>('all')
@@ -63,6 +64,36 @@ export function ProspectScreen({ ws, clients, missingColumns, radar }: { ws: str
 
   return (
     <div className="mx-auto w-full max-w-[1920px] px-4 pb-10 pt-5 sm:px-6 md:px-[30px] md:pt-[26px]">
+      {adLeads && (
+        <div role="tablist" aria-label="Tipo de prospecção" className="mb-5 flex gap-1 border-b border-[#222225]">
+          {(
+            [
+              ['anuncios', 'Leads dos anúncios', 'Chegaram pela LP e pelo tráfego'],
+              ['fria', 'Prospecção fria', 'Radar e base de clínicas'],
+            ] as const
+          ).map(([v, label, hint]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={tab === v}
+              onClick={() => setTab(v)}
+              className={`-mb-px border-b-2 px-4 pb-2.5 pt-1 text-left ${tab === v ? 'border-[#D7141F] text-[#F7F5F1]' : 'border-transparent text-[#8E8A86] hover:text-[#ECE9E3]'}`}
+            >
+              <span className="flex items-center gap-2 text-[14px] font-bold">
+                {label}
+                {v === 'anuncios' && adLeadsNew > 0 && <span className="rounded-full bg-[#D7141F] px-1.5 font-mono text-[10px] text-white">{adLeadsNew}</span>}
+              </span>
+              <span className="block text-[11px] font-normal">{hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {adLeads && tab === 'anuncios' ? (
+        adLeads
+      ) : (
+      <>
       <PageHeader
         title="Prospecção de clientes"
         description="Filtre a base por nicho, status e presença digital; peça uma análise pública com IA."
@@ -242,6 +273,9 @@ export function ProspectScreen({ ws, clients, missingColumns, radar }: { ws: str
             </ol>
           )}
         </section>
+      )}
+
+      </>
       )}
 
       <Toast message={toast} />
