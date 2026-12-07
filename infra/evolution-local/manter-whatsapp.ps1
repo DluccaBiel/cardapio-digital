@@ -93,6 +93,7 @@ function Publish-Url($u) {
 Write-Log 'Vigia ligado.'
 $fails = 0
 $lastTick = [DateTime]::MinValue
+$lastBeat = Get-Date
 while ($true) {
   try {
     if ((Start-DockerDesktop) -and (Start-Evolution)) {
@@ -107,6 +108,7 @@ while ($true) {
       $last = if (Test-Path $pushed) { (Get-Content $pushed -Raw).Trim() } else { '' }
       if ($u -and $u -ne $last) { Publish-Url $u }
     }
+    if (((Get-Date) - $lastBeat).TotalMinutes -ge 60) { $lastBeat = Get-Date; Write-Log 'Tudo no ar (aviso de hora em hora).' }
     if ($tick -and ((Get-Date) - $lastTick).TotalSeconds -ge 55) {
       $lastTick = Get-Date
       try { Invoke-RestMethod -Uri 'https://undercuthub.vercel.app/api/cron/whatsapp' -Headers @{ Authorization = "Bearer $tick" } -Method Post -TimeoutSec 70 | Out-Null } catch { }
