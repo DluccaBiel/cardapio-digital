@@ -1,5 +1,5 @@
 import { audit } from '../../../../lib/audit'
-import { adLeadSchema, allowedOrigins, brPhone, groupTarget, leadMessage, pickUtm } from '../../../../lib/leads/ad-leads'
+import { adLeadSchema, classifyLead, allowedOrigins, brPhone, groupTarget, leadMessage, pickUtm } from '../../../../lib/leads/ad-leads'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { ensureOpen } from '../../../../lib/whatsapp/dispatch'
 import { EvolutionError, instanceName, inviteInfo, sendText } from '../../../../lib/whatsapp/evolution'
@@ -66,6 +66,7 @@ export async function POST(req: Request) {
     .limit(1)
     .maybeSingle()
 
+  const cls = classifyLead(l)
   const row = {
     name: l.nome,
     phone,
@@ -75,7 +76,8 @@ export async function POST(req: Request) {
     revenue: l.faturamento || null,
     budget: l.verba || null,
     timeline: l.prazo || null,
-    level: l.nivel,
+    level: cls.nivel,
+    score: cls.total,
     page: l.pagina || null,
     utm: pickUtm(l.origem),
   }
@@ -105,6 +107,6 @@ export async function POST(req: Request) {
     reason = e instanceof EvolutionError ? e.message.slice(0, 300) : 'Falha ao enviar no grupo.'
   }
   await db.from('ad_leads').update(sent ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: reason }).eq('id', id)
-  await audit({ workspaceId: ws.id, actorType: 'system', actorId: null, action: 'ad_lead.received', entityType: 'ad_lead', entityId: id, metadata: { level: l.nivel, whatsapp: sent } })
+  await audit({ workspaceId: ws.id, actorType: 'system', actorId: null, action: 'ad_lead.received', entityType: 'ad_lead', entityId: id, metadata: { level: cls.nivel, whatsapp: sent } })
   return json(200, { ok: true, whatsapp: sent })
 }

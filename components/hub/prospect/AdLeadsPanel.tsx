@@ -16,6 +16,12 @@ const STATUS: Record<AdLead['status'], { label: string; tone: 'neutral' | 'red' 
   descartado: { label: 'Descartado', tone: 'neutral' },
 }
 type Filter = 'all' | AdLead['status']
+type Level = 'all' | AdLead['level']
+const LEVEL: Record<AdLead['level'], { label: string; tone: 'red' | 'amber' | 'neutral' }> = {
+  A: { label: 'Lead A · pronto para começar', tone: 'red' },
+  B: { label: 'Lead B · precisa de ajuste', tone: 'amber' },
+  C: { label: 'Lead C · ainda não é a hora', tone: 'neutral' },
+}
 
 const fmtPhone = (n: string) => (n.length === 11 ? `(${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}` : `(${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`)
 const fmtWhen = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
@@ -31,6 +37,7 @@ function ago(iso: string, now: number) {
 export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
   const router = useRouter()
   const [filter, setFilter] = useState<Filter>('all')
+  const [level, setLevel] = useState<Level>('all')
   const [query, setQuery] = useState('')
   const [toast, setToast] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -49,14 +56,16 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
 
   const leads = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return view.leads.filter((l) => (filter === 'all' || l.status === filter) && (!q || `${l.name} ${l.clinic ?? ''} ${l.city ?? ''} ${l.phone}`.toLowerCase().includes(q)))
-  }, [view.leads, filter, query])
+    return view.leads.filter((l) => (filter === 'all' || l.status === filter) && (level === 'all' || l.level === level) && (!q || `${l.name} ${l.clinic ?? ''} ${l.city ?? ''} ${l.phone}`.toLowerCase().includes(q)))
+  }, [view.leads, filter, level, query])
 
   const today = new Date(now).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
   const counts = {
     hoje: view.leads.filter((l) => new Date(l.createdAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) === today).length,
     novos: view.leads.filter((l) => l.status === 'novo').length,
-    quentes: view.leads.filter((l) => l.level === 'quente').length,
+    a: view.leads.filter((l) => l.level === 'A').length,
+    b: view.leads.filter((l) => l.level === 'B').length,
+    c: view.leads.filter((l) => l.level === 'C').length,
     reunioes: view.leads.filter((l) => l.status === 'reuniao' || l.status === 'cliente').length,
   }
 
@@ -89,7 +98,7 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
         {[
           ['Chegaram hoje', counts.hoje],
           ['Novos · chamar já', counts.novos],
-          ['Quentes (total)', counts.quentes],
+          ['Lead A · B · C', `${counts.a} · ${counts.b} · ${counts.c}`],
           ['Reunião ou cliente', counts.reunioes],
         ].map(([label, n]) => (
           <div key={label as string} className="rounded-[5px] border border-[#222225] bg-[#111113] px-3 py-2.5">
@@ -115,6 +124,12 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
           value={filter}
           onChange={setFilter}
           options={[{ value: 'all', label: 'Todos os status' }, ...Object.entries(STATUS).map(([value, s]) => ({ value: value as Filter, label: s.label }))]}
+        />
+        <FilterSelect
+          ariaLabel="Classe do lead"
+          value={level}
+          onChange={setLevel}
+          options={[{ value: 'all', label: 'Lead A, B e C' }, ...Object.entries(LEVEL).map(([value, s]) => ({ value: value as Level, label: s.label }))]}
         />
         <span className="ml-auto font-mono text-[11px] text-[#85817C]">
           {leads.length} de {view.leads.length}
@@ -150,7 +165,7 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex items-center gap-2 font-semibold">
-                    {l.name} <Pill tone={l.level === 'quente' ? 'red' : 'amber'}>{l.level}</Pill>
+                    {l.name} <Pill tone={LEVEL[l.level]?.tone ?? 'neutral'}>{`Lead ${l.level}${l.score != null ? ` · ${l.score}/9` : ''}`}</Pill>
                   </div>
                   <div className="text-[12px] text-[#8E8A86]">{[l.clinic, l.city].filter(Boolean).join(' · ') || '—'}</div>
                   <div className="font-mono text-[12px] text-[#CFCBC4]">{fmtPhone(l.phone)}</div>

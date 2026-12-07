@@ -11,7 +11,8 @@ export type AdLead = {
   revenue: string | null
   budget: string | null
   timeline: string | null
-  level: 'quente' | 'morno'
+  level: 'A' | 'B' | 'C'
+  score: number | null
   page: string | null
   source: string | null
   campaign: string | null
@@ -28,7 +29,7 @@ export async function loadAdLeads(db: SupabaseClient, ws: string): Promise<AdLea
   const ready = { group: Boolean(process.env.LP_LEADS_GROUP), workspace: Boolean(process.env.LP_LEADS_WORKSPACE) }
   const { data, error } = await db
     .from('ad_leads')
-    .select('id, name, phone, clinic, city, procedure, revenue, budget, timeline, level, page, utm, status, notified_at, notify_error, contacted_at, created_at')
+    .select('id, name, phone, clinic, city, procedure, revenue, budget, timeline, level, score, page, utm, status, notified_at, notify_error, contacted_at, created_at')
     .eq('workspace_id', ws)
     .order('created_at', { ascending: false })
     .limit(500)
@@ -47,6 +48,7 @@ export async function loadAdLeads(db: SupabaseClient, ws: string): Promise<AdLea
       budget: r.budget,
       timeline: r.timeline,
       level: r.level,
+      score: r.score ?? null,
       page: r.page,
       source: r.utm?.utm_source ?? (r.utm?.fbclid ? 'meta' : r.utm?.gclid ? 'google' : null),
       campaign: r.utm?.utm_campaign ?? null,
