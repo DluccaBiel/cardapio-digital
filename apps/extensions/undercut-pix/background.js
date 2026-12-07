@@ -167,7 +167,7 @@ self.ucAutoTick = async function () {
     }
     const lines = res?.lines || ['A aba do Gerenciador não respondeu. Faça login no Facebook.']
     // Contas que recusaram o pedido direto: segue a tela, uma por vez, cada uma na própria aba.
-    for (const it of (res?.screen || []).slice(0, 5)) lines.push(await screenJob(it))
+    for (const it of (res?.screen || []).slice(0, 15)) lines.push(await screenJob(it))
     await chrome.storage.local.set({ autoLast: { at: Date.now(), lines } })
     await reportLines(key, todo, lines)
     return lines.join('\n')
@@ -195,7 +195,7 @@ const DETAILS = (id) => `https://adsmanager.facebook.com/adsmanager/billing_hub/
 // Sem nada na frente: a conta abre numa janela MINIMIZADA da extensão, com o awake.js fazendo a página se ver visível.
 // Só se a tela escondida falhar antes de gerar qualquer coisa, tenta de novo numa janela à frente (fecha sozinha).
 const AWAKE = 'uc-awake'
-const HIDDEN_FAIL = /não consegui ler o valor total|"Adicionar fundos" não abriu|não achei o campo do valor|não achei a opção PIX|não consegui deixar SÓ o PIX/
+const HIDDEN_FAIL = /não consegui ler o valor total|"Adicionar fundos" não abriu|não achei o campo do valor|não achei a opção PIX|não consegui deixar SÓ o PIX|não respondeu em|não achei "Adicionar saldo"/
 async function awake(on) {
   const has = (await chrome.scripting.getRegisteredContentScripts({ ids: [AWAKE] }).catch(() => [])).length > 0
   if (on && !has) {
@@ -213,7 +213,7 @@ async function screenJob(item) {
   const second = await screenTry(item, true)
   return `${second} (escondido não deu: ${first.slice(item.client_name.length + 2, item.client_name.length + 80)})`
 }
-/** Uma tentativa: abre a conta (janela minimizada ou à frente) e espera o screen.js dizer o que houve. Até 3 min. */
+/** Uma tentativa: abre a conta (janela minimizada ou à frente) e espera o screen.js dizer o que houve. Até 2 min (o normal é ~20 s). */
 async function screenTry(item, visible) {
   const win = await chrome.windows.create(
     visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
@@ -225,7 +225,7 @@ async function screenTry(item, visible) {
   await chrome.storage.local.set({ screenJobs })
   let line = null
   const t0 = Date.now()
-  while (!line && Date.now() - t0 < 180_000) {
+  while (!line && Date.now() - t0 < 120_000) {
     await wait(1500)
     await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
@@ -236,5 +236,5 @@ async function screenTry(item, visible) {
   await chrome.storage.local.set({ screenJobs: s })
   await wait(4000) // deixa a Meta terminar de gravar antes de fechar
   await chrome.windows.remove(win.id).catch(() => undefined)
-  return line || `${item.client_name}: a tela da Meta não respondeu em 3 min. Nada foi guardado.`
+  return line || `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi guardado.`
 }

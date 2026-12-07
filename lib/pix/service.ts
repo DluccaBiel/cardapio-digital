@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fundingLabel } from '../db/overview'
 import { spToday } from '../overview-range'
+import { spDayStartIso } from '../whatsapp/schedule'
 import { accountDigits, autoAmount, autoDueToday, blockReason, DEFAULT_RULE, parsePix, suggest, type Live, type PixRule, type Suggestion } from './rules'
 
 export const OPEN_STATUS = ['aguardando_pix', 'recebido', 'agendado', 'enviando']
@@ -105,9 +106,20 @@ export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<P
     .sort((x, y) => Number(y.suggestion.due) - Number(x.suggestion.due) || (x.suggestion.daysLeft ?? 999) - (y.suggestion.daysLeft ?? 999) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
 }
 
+/** Já saiu um Pix para esta conta HOJE (São Paulo)? Devolve a hora do envio ("09:41") ou null. Um abastecimento por conta por dia. */
+export async function sentTodayAt(db: SupabaseClient, ws: string, accountId: string, exceptId?: string): Promise<string | null> {
+  let q = db.from('pix_topups').select('id, sent_at').eq('workspace_id', ws).eq('ad_account_id', accountId).eq('status', 'enviado').gte('sent_at', spDayStartIso()).limit(2)
+  if (exceptId) q = q.neq('id', exceptId)
+  const { data } = await q
+  const at = data?.[0]?.sent_at as string | undefined
+  return at ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }).format(new Date(at)) : null
+}
+
 /** Abre um abastecimento, congelando cliente, conta e grupo. Erro em texto simples. */
 export async function openTopup(db: SupabaseClient, ws: string, acc: PixAccount, amount: number, origin: 'saldo' | 'diario' | 'manual', userId: string | null): Promise<{ id: string } | { error: string }> {
   if (acc.problem || !acc.clientId || !acc.groupJid) return { error: `${acc.clientName ?? acc.name}: ${acc.problem ?? 'cadastro incompleto'}.` }
+  const sent = await sentTodayAt(db, ws, acc.id)
+  if (sent) return { error: `${acc.clientName}: já recebeu abastecimento hoje (enviado às ${sent}). Só um por dia.` }
   if (!Number.isFinite(amount) || amount < 1 || amount > 20000) return { error: `${acc.clientName}: valor inválido.` }
   const { data, error } = await db
     .from('pix_topups')
@@ -178,6 +190,8 @@ export async function capturePix(db: SupabaseClient, ws: string, c: Capture): Pr
 
 /** Confere de novo cliente, conta, grupo, valor e validade com os dados de AGORA. */
 export async function checkTopup(db: SupabaseClient, ws: string, t: AccRow): Promise<string | null> {
+  const sent = await sentTodayAt(db, ws, t.ad_account_id, t.id)
+  if (sent) return `Esta conta já recebeu abastecimento hoje (enviado às ${sent}). Só um por dia: cancele este.`
   const { live } = await liveLinks(db, ws)
   return blockReason(t as never, live(t.ad_account_id))
 }

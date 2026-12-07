@@ -29,7 +29,10 @@
   if (accountOfUrl() !== String(job.account_id)) return done('a página aberta não é da conta pedida. Nada foi gerado.')
 
   // 1) Adicionar saldo
-  const add = await until(() => byText(document, /^Adicionar saldo$/i)[0], 40_000)
+  // Sem permissão de pagamento a Meta não mostra "Adicionar saldo": avisa na hora, sem esperar.
+  const NO_PERM = /Permissões necessárias|peça ajuda a um admin da conta/i
+  const add = await until(() => byText(document, /^Adicionar saldo$/i)[0] || (NO_PERM.test(document.body.innerText) ? 'perm' : null), 40_000)
+  if (add === 'perm') return done('seu Facebook não tem permissão de PAGAMENTO nesta conta (a Meta mostra "Permissões necessárias"). Peça ao admin da conta para liberar "Gerenciar pagamentos"/controle total para você. Nada foi gerado.')
   if (!add) return done('não achei "Adicionar saldo" (login do Facebook?). Nada foi gerado.')
   add.click()
   const dlg = await until(() => { const d = dialog(); return d && /Adicionar fundos/i.test(d.innerText) && d.querySelector('input') ? d : null }, 30_000)
