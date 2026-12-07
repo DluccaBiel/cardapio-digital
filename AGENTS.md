@@ -215,6 +215,14 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Precisa do Facebook reconectado com `ads_management`, `pages_show_list`, `pages_read_engagement`, `instagram_basic` (em produção vêm da configuração de login da Meta — `META_LOGIN_CONFIG_ID` — editar lá antes). Para vender a outras empresas: Acesso Avançado + verificação da empresa no app da Meta.
 - Testes: `tests/campaigns.test.ts` (Meta falsa).
 
+## 📥 Leads dos anúncios (LP → grupo + Prospecção, 07/12/2026)
+
+- A LP de saúde (`antigraviti-pied.vercel.app`, repositório `antigraviti-lp`) envia o formulário para `POST /api/lp/lead` (CORS só para `LP_LEADS_ORIGINS`, padrão a LP). A rota grava em `ad_leads` (migration `20261207150000_ad_leads.sql`) e manda a ficha completa no grupo da equipe pela Evolution (`inviteInfo` resolve o JID pelo link). O e-mail (Web3Forms) continua como reserva.
+- Env (Vercel do hub): `LP_LEADS_WORKSPACE` (slug do workspace com o WhatsApp conectado) e `LP_LEADS_GROUP` (link de convite, código ou JID). O número conectado precisa estar no grupo.
+- Separado de `prospect_leads` de propósito: radar e SDR não podem chamar quem veio do anúncio sozinhos. Menu **Prospecção** → abas **Leads dos anúncios** (recarrega a cada 20 s) e **Prospecção fria**.
+- Mesmo telefone em 30 min = atualiza, não avisa de novo; freio de 40 leads/10 min; isca `site` contra robôs. Testes: `tests/ad-leads.test.ts`, `tests/ad-leads-route.test.ts`.
+- Pixel/GA4 da LP: Vercel do projeto da LP `LP_PIXEL_ID`/`LP_GA4_ID` (lidos por `/api/lp?cfg=1`, só depois do aceite de cookies).
+
 ## 🗺️ Roadmap
 
 `docs/roadmap-fase-1.md` — ordem de implementação da Fase 1 com critério de pronto. Fases futuras (cardápio público/pedidos, Meta Ads, relatórios, WhatsApp) ficam fora do escopo atual.
