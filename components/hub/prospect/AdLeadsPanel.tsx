@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, MessageCircle, Search } from 'lucide-react'
 import type { AdLead, AdLeadsView } from '../../../lib/leads/ad-leads-view'
+import type { MetaCrmStatus } from '../../../lib/leads/meta-crm-run'
 import { setAdLeadStatusAction } from '../../../app/a/[ws]/clientes-prospecao/ad-leads-actions'
 import { Toast } from '../ui'
 import { FilterSelect, Pill } from './shared'
@@ -34,7 +35,7 @@ function ago(iso: string, now: number) {
   return `${Math.floor(s / 86400)} d`
 }
 
-export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
+export function AdLeadsPanel({ ws, view, metaCrm }: { ws: string; view: AdLeadsView; metaCrm?: MetaCrmStatus | null }) {
   const router = useRouter()
   const [filter, setFilter] = useState<Filter>('all')
   const [level, setLevel] = useState<Level>('all')
@@ -93,6 +94,8 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
       {missing.length > 0 && (
         <div className="mb-4 rounded-[5px] border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3 text-[12px] text-[#FCD34D]">Falta configurar na Vercel: {missing.join(' · ')}.</div>
       )}
+
+      {metaCrm && <MetaCrmBanner s={metaCrm} />}
 
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
@@ -219,5 +222,26 @@ export function AdLeadsPanel({ ws, view }: { ws: string; view: AdLeadsView }) {
       </div>
       <Toast message={toast} />
     </section>
+  )
+}
+
+/** CRM → Meta (API de Conversões): ligado/desligado, eventos dos últimos 7 dias e o último erro. */
+function MetaCrmBanner({ s }: { s: MetaCrmStatus }) {
+  if (!s.on)
+    return (
+      <div className="mb-4 rounded-[5px] border border-[#222225] bg-[#111113] p-3 text-[12px] text-[#CFCBC4]">
+        <span className="font-semibold text-[#ECE9E3]">Meta ← CRM desligado.</span> Para a Meta aprender quais leads viram reunião e cliente, cadastre na
+        Vercel <code className="font-mono">META_CAPI_DATASET_ID</code> e <code className="font-mono">META_CAPI_TOKEN</code> (Gerenciador de Eventos → conjunto de
+        dados → Configurações → API de Conversões → Gerar token).
+      </div>
+    )
+  const bad = s.failed7d > 0
+  return (
+    <div
+      className={`mb-4 rounded-[5px] border p-3 text-[12px] ${bad ? 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FCD34D]' : 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#86EFAC]'}`}
+    >
+      <span className="font-semibold">Meta ← CRM ligado{s.test ? ' (modo teste: só aparece em "Testar eventos")' : ''}.</span> Cada etapa (Lead, Lead qualificado, Em contato,
+      Reunião marcada, Cliente) vai para a Meta. Últimos 7 dias: {s.sent7d} evento(s) enviados{bad ? `, ${s.failed7d} com falha — ${s.lastError}` : ''}.
+    </div>
   )
 }

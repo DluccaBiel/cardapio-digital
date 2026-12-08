@@ -222,6 +222,7 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - Separado de `prospect_leads` de propósito: radar e SDR não podem chamar quem veio do anúncio sozinhos. Menu **Prospecção** → abas **Leads dos anúncios** (recarrega a cada 20 s) e **Prospecção fria**.
 - Mesmo telefone em 30 min = atualiza, não avisa de novo; freio de 40 leads/10 min; isca `site` contra robôs. Testes: `tests/ad-leads.test.ts`, `tests/ad-leads-route.test.ts`.
 - Pixel/GA4 da LP: Vercel do projeto da LP `LP_PIXEL_ID`/`LP_GA4_ID` (lidos por `/api/lp?cfg=1`, só depois do aceite de cookies).
+- **CRM → Meta** (08/12/2026, `lib/leads/meta-crm.ts`): cada etapa vira evento da API de Conversões no dataset (`Lead`, `Lead qualificado` = lead A, `Em contato`, `Reunião marcada`, `Cliente`; descartado não envia). `action_source=system_generated`, `custom_data.event_source=crm`, `lead_event_source=Undercut`, `event_id = lead:etapa` (sem duplicar). Telefone/nome/cidade só em SHA-256; fbc do `fbclid` (ou `fbc`/`fbp` se a LP mandar em `origem`). Env (servidor): `META_CAPI_DATASET_ID`, `META_CAPI_TOKEN`, opcional `META_CAPI_TEST_CODE`. Registro em `audit_log` (`ad_lead.meta_crm`, só nomes de eventos) e faixa de status na aba. Sem migration. Testes: `tests/meta-crm.test.ts`.
 
 ## 🗺️ Roadmap
 

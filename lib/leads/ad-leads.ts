@@ -53,7 +53,7 @@ const CLASSE: Record<LeadClass, { titulo: string; chamar: string }> = {
   C: { titulo: '⚪ *LEAD C*', chamar: '💬 Responda quando puder' },
 }
 
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid'] as const
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'fbc', 'fbp'] as const
 
 /** Só dígitos, sem o 55; aceita 10 ou 11 dígitos (DDD + número). */
 export function brPhone(v: string): string | null {
