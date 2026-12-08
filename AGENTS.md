@@ -240,7 +240,9 @@ Fluxo padrão (nunca pular o preview):
 
 ### Rollback
 
-- Produção atual (07/12/2026, release/undercut-v0.34 — métricas por objetivo: página do cliente com "Resultados por objetivo" (só os tipos rodados; sem vendas, o destaque vira o resultado principal), Visão geral com custo por resultado de cada objetivo e "não roda vendas"): `https://orvia-m9hxkzoaf-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Produção atual (07/12/2026, release/undercut-v0.35 — objetivo "Vendas" com destino WhatsApp/otimizado para conversas = Mensagens (`classifyCampaign`), e "vendas" sem compra/visita ao site com 3+ conversas = Mensagens (`refineKind` em `lib/reports/blocks.ts`); vale para Visão geral, cliente e relatórios): `https://orvia-2g6mw3ssm-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
+- Anterior (rollback, v0.34): `https://orvia-dufhohjyi-gabrieldluccaoliveira-4662s-projects.vercel.app`.
+- Anterior (07/12/2026, release/undercut-v0.34 — métricas por objetivo: página do cliente com "Resultados por objetivo" (só os tipos rodados; sem vendas, o destaque vira o resultado principal), Visão geral com custo por resultado de cada objetivo e "não roda vendas"): `https://orvia-m9hxkzoaf-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration.
 - Anterior (rollback, v0.33): `https://orvia-r1508i03g-gabrieldluccaoliveira-4662s-projects.vercel.app`.
 - Anterior (07/12/2026, release/undercut-v0.33 — leitura fiel da Meta: repete em limite de chamadas, métricas paginadas e no fuso da conta, contas com pagamento pendente também lidas; falha mantém a última leitura + `sync_error`; telas mostram "Sem dados no período"/"Erro ao ler a Meta"): `https://orvia-i3kjppua1-gabrieldluccaoliveira-4662s-projects.vercel.app`. Sem migration. Obs.: `master` estava em outro worktree; o merge foi feito com `git commit-tree` + push fast-forward.
 - Anterior (rollback, v0.32 em produção antes do v0.33): `https://orvia-phkucqwuv-gabrieldluccaoliveira-4662s-projects.vercel.app`.
