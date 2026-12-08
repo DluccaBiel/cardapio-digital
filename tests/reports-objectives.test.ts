@@ -73,3 +73,22 @@ describe('juntar ou separar campanhas', () => {
     expect(b[0]).toMatchObject({ kind: 'sales', spend: 100, result: 5 })
   })
 })
+
+import { refineKind } from '../lib/reports/blocks'
+
+describe('vendas com destino WhatsApp = conversas (casos reais: HSI, Vendas-Msg, TXT)', () => {
+  const act = (o: Record<string, number>) => ({ actions: Object.entries(o).map(([action_type, value]) => ({ action_type, value: String(value) })) })
+  it('objetivo Vendas otimizado para conversas / destino só WhatsApp → mensagens', () => {
+    expect(classifyCampaign('OUTCOME_SALES', ['CONVERSATIONS'], ['WHATSAPP'])).toBe('messages')
+    expect(classifyCampaign('OUTCOME_SALES', [], ['WHATSAPP', 'MESSENGER'])).toBe('messages')
+    expect(classifyCampaign('OUTCOME_SALES', ['OFFSITE_CONVERSIONS'], ['WEBSITE', 'WHATSAPP'])).toBe('sales')
+    expect(classifyCampaign('OUTCOME_SALES', ['OFFSITE_CONVERSIONS'], ['WEBSITE'])).toBe('sales')
+  })
+  it('pelo que entregou: 0 compras, 0 visitas ao site e conversas → mensagens', () => {
+    expect(refineKind('sales', act({ 'onsite_conversion.messaging_conversation_started_7d': 14, post_engagement: 989 }))).toBe('messages')
+    expect(refineKind('sales', act({ 'onsite_conversion.messaging_conversation_started_7d': 2, landing_page_view: 44 }))).toBe('sales')
+    expect(refineKind('sales', act({ offsite_conversion: 0, 'onsite_conversion.messaging_conversation_started_7d': 1 }))).toBe('sales')
+    expect(refineKind('sales', act({ 'offsite_conversion.fb_pixel_purchase': 6, 'onsite_conversion.messaging_conversation_started_7d': 9 }))).toBe('sales')
+    expect(refineKind('engagement', act({ 'onsite_conversion.messaging_conversation_started_7d': 9 }))).toBe('engagement')
+  })
+})

@@ -10,7 +10,7 @@
  * A classificação usa o objetivo da campanha + metas/destinos dos conjuntos (classifyCampaign):
  * uma campanha de "Engajamento" com destino WhatsApp/Direct conta como MENSAGENS.
  */
-import { KIND_LABEL, classifyCampaign, metricsOf, resultOf, type Kind, type Raw } from './blocks'
+import { KIND_LABEL, classifyCampaign, metricsOf, refineKind, resultOf, type Kind, type Raw } from './blocks'
 
 export type CampaignSummary = {
   id: string
@@ -50,7 +50,7 @@ export function summarizeCampaigns(rows: CampaignInsightRow[], adsets: AdsetGoal
     const id = String(r.campaign_id ?? '')
     if (!id) continue
     const gd = goals.get(id)
-    const kind = classifyCampaign(r.objective, gd?.g, gd?.d)
+    const kind = refineKind(classifyCampaign(r.objective, gd?.g, gd?.d), r)
     const m = metricsOf(r)
     const { result, revenue } = resultOf(kind, r)
     const spend = Number(r.spend ?? 0) || 0

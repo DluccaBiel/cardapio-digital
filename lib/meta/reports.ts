@@ -13,7 +13,7 @@
  * pronto por campanha). Ao juntar campanhas, só se somam resultados do MESMO tipo.
  */
 import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
-import { classifyCampaign, creativeInfo, isSmallThumb, metricsOf, resultOf, safeAdImage, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
+import { classifyCampaign, creativeInfo, refineKind, isSmallThumb, metricsOf, resultOf, safeAdImage, type CampaignResult, type Range, type Raw, type RawCreative, type TopAd } from '../reports/blocks'
 
 export * from '../reports/blocks'
 
@@ -79,7 +79,7 @@ export async function fetchAccountReport(
     const m = meta.get(id)
     const r = curBy.get(id)
     const objective = m?.objective ?? r?.objective ?? null
-    const kind = classifyCampaign(objective, goals.get(id), dests.get(id))
+    const kind = refineKind(classifyCampaign(objective, goals.get(id), dests.get(id)), r)
     const res = resultOf(kind, r)
     const pr = prevBy.get(id)
     out.push({
