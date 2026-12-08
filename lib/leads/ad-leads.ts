@@ -49,8 +49,8 @@ export function classifyLead(l: Pick<AdLeadInput, 'procedimento' | 'faturamento'
 
 const CLASSE: Record<LeadClass, { titulo: string; chamar: string }> = {
   A: { titulo: '🟢 *LEAD A*', chamar: '⏱️ Chame em até 1 minuto' },
-  B: { titulo: '🟡 *LEAD B*', chamar: '⏱️ Chame ainda hoje' },
-  C: { titulo: '⚪ *LEAD C*', chamar: '💬 Responda quando puder' },
+  B: { titulo: '🟡 *LEAD B*', chamar: '⏱️ Chame em até 1 minuto' },
+  C: { titulo: '⚪ *LEAD C*', chamar: '⏱️ Chame em até 1 minuto' },
 }
 
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid'] as const
