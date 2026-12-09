@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { brand } from '@undercut/brand'
 import { audit } from '../../../../lib/audit'
+import { managedAccess } from '../../../../lib/access'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { createServerClient } from '../../../../lib/supabaseServer'
@@ -153,4 +154,18 @@ export async function createClientAction(ws: string, input: unknown): Promise<{ 
   revalidatePath(`/a/${ws}/configuracoes`)
   revalidatePath(`/a/${ws}/visao-geral`)
   return { ok: true, id: data.id }
+}
+
+/** Renomeia o workspace (dono; no workspace de acesso, também o gestor com "Ver e editar"). Slug não muda. */
+export async function renameWorkspaceAction(ws: string, name: unknown): Promise<{ ok: true } | Fail> {
+  const c = await ctx(ws)
+  if ('error' in c) return { ok: false, error: c.error! }
+  if (c.workspace.role !== 'owner' && !(await managedAccess(c.workspace.id))) return { ok: false, error: 'Só o dono pode renomear este workspace.' }
+  const parsed = z.string().trim().min(2, 'Nome muito curto.').max(120, 'Nome muito longo.').safeParse(name)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'Nome inválido.' }
+  const { error } = await createAdminClient().from('workspaces').update({ name: parsed.data }).eq('id', c.workspace.id)
+  if (error) return { ok: false, error: 'Não consegui salvar o nome.' }
+  await audit({ workspaceId: c.workspace.id, actorType: 'user', actorId: c.userId, action: 'workspace.rename', entityType: 'workspace', entityId: c.workspace.id })
+  revalidatePath(`/a/${ws}`, 'layout')
+  return { ok: true }
 }

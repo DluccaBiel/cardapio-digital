@@ -30,6 +30,7 @@ import {
   createClientAction,
   inviteMemberAction,
   removeMemberAction,
+  renameWorkspaceAction,
   updateMemberRoleAction,
 } from '@/app/a/[ws]/configuracoes/actions'
 import { createInviteLinkAction, revokeInviteLinkAction } from '@/app/a/[ws]/configuracoes/invites'
@@ -144,8 +145,10 @@ export function SettingsScreen({
   initialTab?: string
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => t.id === initialTab) ? (initialTab as Tab) : 'geral'))
-  const tabs = TABS.filter((t) => (t.id === 'acessos' ? accesses !== null : t.id === 'equipe' ? !managed || role === 'owner' : true))
+  // Workspace de acesso (criado pelo ADM): só Visão geral, Clientes (os dele) e Integrações (o Facebook dele) — para todos.
+  const MANAGED_TABS: Tab[] = ['geral', 'clientes', 'integracoes']
+  const tabs = TABS.filter((t) => (managed ? MANAGED_TABS.includes(t.id) : t.id === 'acessos' ? accesses !== null : true))
+  const [tab, setTab] = useState<Tab>(() => (tabs.some((t) => t.id === initialTab) ? (initialTab as Tab) : 'geral'))
   const [toast, setToast] = useState<string | null>(null)
   const [invite, setInvite] = useState(false)
   const [inviteLink, setInviteLink] = useState(false)
@@ -165,6 +168,17 @@ export function SettingsScreen({
     const res = await updateMemberRoleAction(ws, { memberId, role: next })
     setBusyMember(null)
     flash(res.ok ? 'Papel atualizado.' : res.error)
+    if (res.ok) router.refresh()
+  }
+
+  const canRename = role === 'owner' || (managed && role === 'coordenador')
+  const [newName, setNewName] = useState(workspaceName)
+  const [renaming, setRenaming] = useState(false)
+  const rename = async () => {
+    setRenaming(true)
+    const res = await renameWorkspaceAction(ws, newName)
+    setRenaming(false)
+    flash(res.ok ? 'Nome salvo.' : res.error)
     if (res.ok) router.refresh()
   }
 
@@ -240,12 +254,36 @@ export function SettingsScreen({
                 <CopyButton value={shortUrl} />
               </div>
             )}
-            <div className="mt-4 grid gap-2 sm:grid-cols-3">
-              <Summary label="Extensões conectadas" value={`${onlineCount}/${extensions.length}`} ok={onlineCount > 0} />
-              <Summary label="Chaves ativas" value={String(activeKeys)} ok={activeKeys > 0} />
-              <Summary label="Clientes" value={String(clients.length)} ok={clients.length > 0} />
-            </div>
+            {canRename && (
+              <form
+                className="mt-4 flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void rename()
+                }}
+              >
+                <label className="min-w-[220px] flex-1">
+                  <FieldLabel>Nome do workspace</FieldLabel>
+                  <TextInput value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={120} aria-label="Nome do workspace" />
+                </label>
+                <Btn type="submit" disabled={renaming || newName.trim() === workspaceName || newName.trim().length < 2}>
+                  {renaming ? 'Salvando…' : 'Salvar nome'}
+                </Btn>
+              </form>
+            )}
+            {managed ? (
+              <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                <Summary label="Clientes" value={String(clients.length)} ok={clients.length > 0} />
+              </div>
+            ) : (
+              <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                <Summary label="Extensões conectadas" value={`${onlineCount}/${extensions.length}`} ok={onlineCount > 0} />
+                <Summary label="Chaves ativas" value={String(activeKeys)} ok={activeKeys > 0} />
+                <Summary label="Clientes" value={String(clients.length)} ok={clients.length > 0} />
+              </div>
+            )}
           </div>
+          {!managed && (
           <div className="rounded-3xl border border-white/[0.08] bg-[#0C0C0E] p-5">
             <h2 className="text-[15px] font-bold text-[#F7F5F1]">Conexões por extensão</h2>
             <ul className="mt-3 space-y-2">
@@ -267,6 +305,7 @@ export function SettingsScreen({
               })}
             </ul>
           </div>
+          )}
         </div>
       )}
 
