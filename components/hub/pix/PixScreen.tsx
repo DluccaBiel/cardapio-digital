@@ -17,7 +17,7 @@ import {
   setAmountAction,
 } from '@/app/a/[ws]/abastecimento-pix/actions'
 import { cn, Modal } from '@/components/hub/ui'
-import { formatBRL } from '@/lib/format'
+import { formatBRL, pl } from '@/lib/format'
 import { extensionOnline, pixInsights, type Insight } from '@/lib/pix/assistant'
 import { AUTO_HOUR, daysText, pixMessage, WEEKDAYS, type PixRule } from '@/lib/pix/rules'
 import type { PixAccount } from '@/lib/pix/service'
@@ -210,13 +210,13 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
     const list = selected.map((a) => ({ a, amount: parseMoney(amountOf(a)) }))
     const r = await batch('Criando pedidos de Pix', list, (x) => requestPixAction(ws, [{ accountId: x.a.id, amount: x.amount }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (x) => x.a.clientName ?? x.a.name)
     setPicked({})
-    say(`${r.done} pedido(s) criado(s).${r.errors.length ? ` ${r.errors[0]}` : extOn ? ' A extensão já vai gerar na Meta.' : ' Gere pelo celular ou abra o Chrome do computador.'}`, r.errors.length > 0)
+    say(`${r.done} ${pl(r.done, 'pedido')} ${pl(r.done, 'criado')}.${r.errors.length ? ` ${r.errors[0]}` : extOn ? ' A extensão já vai gerar na Meta.' : ' Gere pelo celular ou abra o Chrome do computador.'}`, r.errors.length > 0)
   }
 
   const approve = async (list: TopupView[]) => {
     const r = await batch('Liberando para envio', list, (t) => approvePixAction(ws, [{ id: t.id, updatedAt: t.updatedAt, amount: t.amount, groupJid: t.groupJid, clientId: t.clientId }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (t) => t.clientName)
     setConfirm(null)
-    say(`${r.done} liberado(s) para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ' Sai um a cada ~20 s — pode fechar a tela, o servidor continua enviando.'}`, r.errors.length > 0)
+    say(`${r.done} ${pl(r.done, 'liberado')} para envio.${r.errors.length ? ` Bloqueado: ${r.errors.join(' ')}` : ' Sai um a cada ~20 s — pode fechar a tela, o servidor continua enviando.'}`, r.errors.length > 0)
   }
 
   // Status de agora (barra de baixo): ação do usuário > envio em andamento > extensão gerando > em dia.
@@ -229,7 +229,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         : waiting.length
           ? { label: `${waiting.length} esperando o Pix da Meta`, pct: 0, detail: 'Extensão parada. Use "Gerar pelo celular" ou abra o Chrome do computador.', tone: 'warn' }
           : ready.length
-            ? { label: `${ready.length} pronto(s) para conferir`, pct: 100, detail: 'Confira e envie quando quiser.', tone: 'ok' }
+            ? { label: `${ready.length} ${pl(ready.length, 'pronto')} para conferir`, pct: 100, detail: 'Confira e envie quando quiser.', tone: 'ok' }
             : { label: 'Tudo em dia', pct: 100, tone: 'ok' }
 
   const mobileCta = toSend.length
@@ -264,9 +264,9 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
       {/* Etapas */}
       <ol className="mt-3 grid list-none grid-cols-3 gap-1.5 p-0 text-center md:gap-3">
         {[
-          { n: 1, t: 'Pedir', c: selected.length ? `${selected.length} marcada(s)` : `${accounts.length} conta(s)`, href: '#contas', on: selected.length > 0 },
+          { n: 1, t: 'Pedir', c: selected.length ? `${selected.length} ${pl(selected.length, 'marcada')}` : `${accounts.length} ${pl(accounts.length, 'conta')}`, href: '#contas', on: selected.length > 0 },
           { n: 2, t: 'Meta gera', c: `${waiting.length} esperando`, href: '#meta', on: waiting.length > 0 },
-          { n: 3, t: 'Conferir e enviar', c: `${ready.length} pronto(s)`, href: '#prontos', on: ready.length + sending.length > 0 },
+          { n: 3, t: 'Conferir e enviar', c: `${ready.length} ${pl(ready.length, 'pronto')}`, href: '#prontos', on: ready.length + sending.length > 0 },
         ].map((s) => (
           <li key={s.n}>
             <a href={s.href} className={cn('block rounded-[10px] border px-2 py-2 no-underline transition-colors md:py-2.5', s.on ? 'border-[#D7141F]/60 bg-[#D7141F]/10' : 'border-[#222225] bg-[#0F0F11] hover:border-[#2F2F33]')}>
@@ -500,7 +500,7 @@ function DaysBadge({ a }: { a: PixAccount }) {
   const d = a.suggestion.daysLeft
   if (d === null) return <span className="text-[12px] text-[#6F6B66]">—</span>
   const tone = d < 1 ? 'border-[#FF5A64]/50 bg-[#FF5A64]/10 text-[#FF8A90]' : a.suggestion.due ? 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]' : 'border-[#2A2A2E] text-[#AFAAA3]'
-  return <span className={cn('whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums', tone)}>{d < 1 ? 'acaba hoje' : `${Math.floor(d)} dia(s)`}</span>
+  return <span className={cn('whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums', tone)}>{d < 1 ? 'acaba hoje' : `${Math.floor(d)} ${pl(Math.floor(d), 'dia')}`}</span>
 }
 
 function InstallExtension({ seenBefore }: { seenBefore: boolean }) {

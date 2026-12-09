@@ -9,6 +9,7 @@ import { composeReport, reportMessage } from '@/lib/reports/format'
 import { matchGroups, rankGroups } from '@/lib/reports/group-match'
 import type { GroupView, ReportsData, ScheduleView, SettingsView, TargetView } from '@/lib/reports/views'
 import { cn } from '@/components/hub/ui'
+import { pl } from '@/lib/format'
 
 const CARD = 'rounded-[6px] border border-[#222225] bg-[#111113] p-4 md:p-5'
 const BTN_PRIMARY = 'inline-flex items-center justify-center gap-1.5 rounded-[5px] bg-[#D7141F] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#B5121B] disabled:opacity-40'
@@ -156,7 +157,7 @@ export function ConnectionsTab(props: Props) {
       for (const h of hits) n.set(h.id, h.group)
       return n
     })
-    flash(`${hits.length} sugestão(ões) preenchida(s). Confira e clique em "Confirmar vínculos".`)
+    flash(`${hits.length} ${hits.length === 1 ? 'sugestão preenchida' : 'sugestões preenchidas'}. Confira e clique em "Confirmar vínculos".`)
   }
   const confirm = () =>
     start(async () => {
@@ -168,8 +169,8 @@ export function ConnectionsTab(props: Props) {
         else failed.set(id, g)
       }
       setPending(failed) // o que falhou continua pendente para você corrigir
-      if (!failed.size) flash(`${okN} vínculo(s) confirmado(s).`)
-      else flash(`${okN} confirmado(s); ${failed.size} não salvou (veja o aviso e ajuste o grupo).`)
+      if (!failed.size) flash(`${okN} ${pl(okN, 'vínculo')} ${pl(okN, 'confirmado')}.`)
+      else flash(`${okN} ${pl(okN, 'confirmado')}; ${failed.size} não salvou (veja o aviso e ajuste o grupo).`)
     })
 
   // ---- 4. Agendar ---------------------------------------------------------------------------
@@ -287,7 +288,7 @@ export function ConnectionsTab(props: Props) {
         <StepTitle n={2} title="Sincronizar os grupos" done={groups.length > 0} />
         <div className="flex flex-wrap items-center gap-3">
           <Chip ok={groups.length > 0} warn={props.waiting}>
-            {props.waiting ? `Lendo grupos… ${props.syncElapsed} s` : `${groups.length} grupo(s) lido(s)`}
+            {props.waiting ? `Lendo grupos… ${props.syncElapsed} s` : `${groups.length} ${pl(groups.length, 'grupo')} ${pl(groups.length, 'lido')}`}
           </Chip>
           <button type="button" className={BTN_PRIMARY} disabled={!canWrite || !linked || props.waiting} onClick={props.onRequestGroups}>
             {props.waiting ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Sincronizar grupos
@@ -385,7 +386,7 @@ export function ConnectionsTab(props: Props) {
         {pending.size > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-3 rounded-[5px] border border-[#D7141F]/40 bg-[#1F0D0F]/60 px-3 py-2.5">
             <span className="text-[13px] text-[#ECE9E3]">
-              <b>{pending.size}</b> vínculo(s) aguardando o seu aval
+              <b>{pending.size}</b> {pl(pending.size, 'vínculo')} aguardando o seu aval
             </span>
             <button type="button" className={cn(BTN_PRIMARY, 'ml-auto')} disabled={busy} onClick={confirm}>
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />} Confirmar vínculos
@@ -478,7 +479,7 @@ export function ConnectionsTab(props: Props) {
                 <Chip ok={s.active}>{s.active ? 'Ativo' : 'Pausado'}</Chip>
                 <span className="font-semibold">{s.name}</span>
                 <span className="text-[#8E8A86]">
-                  {s.target_ids.length} cliente(s) · próximo envio: {s.active ? fmtNext(s.next_run_at) : '—'}
+                  {s.target_ids.length} {pl(s.target_ids.length, 'cliente')} · próximo envio: {s.active ? fmtNext(s.next_run_at) : '—'}
                 </span>
               </li>
             ))}

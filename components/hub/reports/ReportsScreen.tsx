@@ -50,6 +50,7 @@ import { FieldLabel, Toast, Toggle, cn } from '@/components/hub/ui'
 import { ConnectionsTab, SyncProgress } from '@/components/hub/reports/ConnectionsTab'
 import { WhatsAppCard } from '@/components/hub/prospect/DisparosScreen'
 import { PageHeader, Pill, Segmented } from '@/components/hub/prospect/shared'
+import { pl } from '@/lib/format'
 
 const CARD = 'rounded-[6px] border border-[#222225] bg-[#111113] p-4 md:p-5'
 const BTN_PRIMARY =
@@ -187,7 +188,7 @@ export function ReportsScreen({
       try {
         window.localStorage.setItem('uc.groupsSyncSec', String(took))
       } catch {}
-      flash(`${r.groups.length} grupo(s) lido(s) do WhatsApp em ${took} s.`)
+      flash(`${r.groups.length} ${pl(r.groups.length, 'grupo')} ${pl(r.groups.length, 'lido')} do WhatsApp em ${took} s.`)
     } finally {
       setWaiting(false)
       setSyncStart(null)
@@ -556,7 +557,7 @@ function WhatsappBar(props: {
                 <li key={g.jid} className="flex items-center justify-between gap-2 rounded-[5px] border border-[#1C1C1F] bg-[#0B0B0C] px-3 py-2 text-[12px]">
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-[#ECE9E3]">{g.name || g.jid}</span>
-                    <span className="font-mono text-[10px] text-[#85817C]">{g.participants} participante(s)</span>
+                    <span className="font-mono text-[10px] text-[#85817C]">{g.participants} {pl(g.participants, 'participante')}</span>
                   </span>
                   {who.length ? <span className="truncate text-[11px] text-[#4ADE80]">→ {who.join(', ')}</span> : <span className="text-[11px] text-[#85817C]">sem cliente</span>}
                 </li>
@@ -572,7 +573,7 @@ function WhatsappBar(props: {
     return (
       <>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[6px] border border-[#2A2A2E] bg-[#111113] px-4 py-3 text-[12px] text-[#8E8A86]">
-          <span>{props.groups.length} grupo(s) do WhatsApp disponíveis. Somente dono ou coordenador conectam o WhatsApp.</span>
+          <span>{props.groups.length} {pl(props.groups.length, 'grupo')} do WhatsApp disponíveis. Somente dono ou coordenador conectam o WhatsApp.</span>
           <button type="button" className={BTN_GHOST} onClick={() => setShowGroups((v) => !v)}>
             <Users size={13} /> {showGroups ? 'Ocultar grupos' : 'Ver grupos'}
           </button>
@@ -600,7 +601,7 @@ function WhatsappBar(props: {
                     ? props.waiting
                       ? `Lendo os grupos… ${props.syncElapsed} s de ~${props.syncEstimate} s`
                       : props.groupsSyncedAt
-                        ? `${props.groups.length} grupo(s) · lidos em ${fmtDateTime(props.groupsSyncedAt)}`
+                        ? `${props.groups.length} ${pl(props.groups.length, 'grupo')} · lidos em ${fmtDateTime(props.groupsSyncedAt)}`
                         : 'Conectado — clique em "Sincronizar grupos" para ler os grupos'
                     : st === 'qr'
                       ? 'QR code na tela — leia com o celular'
@@ -743,7 +744,7 @@ function Generator(g: GenProps) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
         <section className={cn(CARD, 'p-0 md:p-0')}>
           <div className="flex items-center justify-between border-b border-[#222225] px-4 py-3">
-            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">{data.accounts.length} conta(s) conectada(s)</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E8A86]">{data.accounts.length} {pl(data.accounts.length, 'conta')} {pl(data.accounts.length, 'conectada')}</p>
             {g.canWrite && (
               <button type="button" className="text-[12px] font-semibold text-[#CFCBC4] hover:text-white" onClick={toggleAll}>
                 Selecionar todos com grupo
@@ -809,7 +810,7 @@ function AccountRow({ g, accountId, title, subtitle, watched }: { g: GenProps; a
             ) : payload ? (
               <span className="text-[#CFCBC4]">
                 <b className="text-[#F7F5F1]">{money(payload.totals.spend)}</b> · {headline(payload)}
-                {payload.blocks.length > 1 && <span className="text-[#85817C]"> · +{payload.blocks.length - 1} bloco(s)</span>}
+                {payload.blocks.length > 1 && <span className="text-[#85817C]"> · +{payload.blocks.length - 1} {pl(payload.blocks.length - 1, 'bloco')}</span>}
               </span>
             ) : null}
           </p>
@@ -1172,7 +1173,7 @@ function DispatchBar({ g }: { g: GenProps }) {
       g.setChecked(new Set())
       await g.refreshHistory()
       g.flash(
-        `${r.queued} relatório(s) na fila: de ${fmtTime(r.firstAt)} até ~${fmtTime(r.lastAt)}.${r.skipped.length ? ` Sem grupo: ${r.skipped.join(', ')}.` : ''}${g.linked ? '' : ' Conecte o WhatsApp para os envios saírem.'}`,
+        `${r.queued} ${pl(r.queued, 'relatório')} na fila: de ${fmtTime(r.firstAt)} até ~${fmtTime(r.lastAt)}.${r.skipped.length ? ` Sem grupo: ${r.skipped.join(', ')}.` : ''}${g.linked ? '' : ' Conecte o WhatsApp para os envios saírem.'}`,
       )
     })
 
@@ -1180,7 +1181,7 @@ function DispatchBar({ g }: { g: GenProps }) {
     <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2A2A2E] bg-[#0B0B0C]/95 px-4 py-3 backdrop-blur md:left-[var(--sidebar-w,0px)]">
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-3">
         <p className="text-[13px] text-[#ECE9E3]">
-          <b>{n}</b> selecionado(s)
+          <b>{n}</b> {pl(n, 'selecionado')}
           {n > 1 && <span className="text-[#8E8A86]"> · leva ~{minutes} min</span>}
         </p>
         <select
@@ -1355,7 +1356,7 @@ function ScheduleLiveStatus({ s, history, now, connected }: { s: ScheduleView; h
     head = 'Pausado — não envia até você ativar.'
   } else if (pending.length) {
     tone = 'busy'
-    head = `Enviando… ${sent} de ${batch.length} enviado(s)${failed ? ` · ${failed} com erro` : ''}`
+    head = `Enviando… ${sent} de ${batch.length} ${pl(batch.length, 'enviado')}${failed ? ` · ${failed} com erro` : ''}`
   } else if (due) {
     tone = connected ? 'busy' : 'bad'
     head = connected ? 'Chegou a hora — buscando os números da Meta e montando os relatórios…' : 'Chegou a hora, mas o WhatsApp não está conectado — conecte para enviar.'
@@ -1383,7 +1384,7 @@ function ScheduleLiveStatus({ s, history, now, connected }: { s: ScheduleView; h
       {batch.length > 0 && (
         <div className="rounded-[5px] border border-[#1C1C1F] bg-[#0B0B0C] px-3 py-2">
           <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.1em] text-[#85817C]">
-            {pending.length ? 'Envio em andamento' : 'Último envio'} · {fmtDateTime(s.last_run_at)} · {sent} enviado(s){failed ? ` · ${failed} com erro` : ''}
+            {pending.length ? 'Envio em andamento' : 'Último envio'} · {fmtDateTime(s.last_run_at)} · {sent} {pl(sent, 'enviado')}{failed ? ` · ${failed} com erro` : ''}
           </p>
           <ul className="space-y-1">
             {batch.map((h) => (

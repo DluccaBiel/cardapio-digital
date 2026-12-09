@@ -8,6 +8,7 @@ import type { MetaCrmStatus } from '../../../lib/leads/meta-crm-run'
 import { setAdLeadStatusAction } from '../../../app/a/[ws]/clientes-prospecao/ad-leads-actions'
 import { Toast } from '../ui'
 import { FilterSelect, Pill } from './shared'
+import { pl } from '@/lib/format'
 
 const STATUS: Record<AdLead['status'], { label: string; tone: 'neutral' | 'red' | 'green' | 'amber' }> = {
   novo: { label: 'Novo · chamar já', tone: 'red' },
@@ -241,7 +242,7 @@ function MetaCrmBanner({ s }: { s: MetaCrmStatus }) {
       className={`mb-4 rounded-[5px] border p-3 text-[12px] ${bad ? 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FCD34D]' : 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#86EFAC]'}`}
     >
       <span className="font-semibold">Meta ← CRM ligado{s.test ? ' (modo teste: só aparece em "Testar eventos")' : ''}.</span> Cada etapa (Lead, Lead qualificado, Em contato,
-      Reunião marcada, Cliente) vai para a Meta. Últimos 7 dias: {s.sent7d} evento(s) enviados{bad ? `, ${s.failed7d} com falha — ${s.lastError}` : ''}.
+      Reunião marcada, Cliente) vai para a Meta. Últimos 7 dias: {s.sent7d} {pl(s.sent7d, 'evento')} enviados{bad ? `, ${s.failed7d} com falha — ${s.lastError}` : ''}.
     </div>
   )
 }

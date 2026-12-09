@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Building2, CheckCircle2, Loader2, LogOut, RefreshCw, TriangleAlert } from 'lucide-react'
 import { disconnectMetaAction, refreshBusinessesAction, syncMetaAction, toggleBusinessAction } from '@/app/a/[ws]/meta-actions'
 import { cn, Toggle } from '@/components/hub/ui'
+import { pl } from '@/lib/format'
 
 export type MetaConnectionView = {
   id: string
@@ -83,7 +84,7 @@ export function IntegrationsPanel({
     if (!res.ok) return setMsg({ ok: false, text: res.error })
     setMsg({
       ok: res.errors.length === 0,
-      text: `${res.total} conta(s) de anúncio sincronizada(s) de ${res.businesses} portfólio(s).${res.errors.length ? ` Avisos: ${res.errors.join(' · ')}` : ''}`,
+      text: `${res.total} ${pl(res.total, 'conta')} de anúncio ${pl(res.total, 'sincronizada')} de ${res.businesses} ${pl(res.businesses, 'portfólio')}.${res.errors.length ? ` Avisos: ${res.errors.join(' · ')}` : ''}`,
     })
     router.refresh()
   }
@@ -196,7 +197,7 @@ export function IntegrationsPanel({
                       <p className="truncate text-[13px] font-semibold text-[#ECE9E3]">{b.name}</p>
                       <p className="text-[11px] text-[#85817C]">
                         ID {b.business_id}
-                        {b.enabled && ` · ${b.accounts_count} conta(s) · última sincronização ${fmt(b.last_synced_at)}`}
+                        {b.enabled && ` · ${b.accounts_count} ${pl(b.accounts_count, 'conta')} · última sincronização ${fmt(b.last_synced_at)}`}
                       </p>
                       {b.sync_error && <p className="text-[11px] text-[#F0333D]">{b.sync_error}</p>}
                     </div>

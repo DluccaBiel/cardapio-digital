@@ -29,7 +29,7 @@ import { syncMetaAction } from '@/app/a/[ws]/meta-actions'
 import { clientMetricsAction, clientStatusAction, clientStructureAction, type MetricsResult, type StructureResult } from '@/app/a/[ws]/clientes/[id]/actions'
 import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
-import { formatBRL } from '@/lib/format'
+import { formatBRL, pl } from '@/lib/format'
 import { PanelLinkModal } from '@/components/hub/client/PanelLinkModal'
 import { KIND_LABEL, costPerResult as kindCost, detailsOf, nodeResult, type KindTotal } from '@/lib/reports/campaign-results'
 import { cn, Toast } from '@/components/hub/ui'
@@ -217,7 +217,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
     const res = await syncMetaAction(ws)
     setSyncing(false)
     if (!res.ok) return setToast(res.error)
-    setToast(`${res.total} conta(s) sincronizada(s)${res.created ? ` · ${res.created} nova(s)` : ''}.`)
+    setToast(`${res.total} ${pl(res.total, 'conta')} ${pl(res.total, 'sincronizada')}${res.created ? ` · ${res.created} ${pl(res.created, 'nova')}` : ''}.`)
     router.refresh()
     setMetrics(null)
     setStructure(null)
@@ -254,7 +254,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
               </span>
             </div>
             <p className="mt-2 text-[12px] text-[#8E8A86]">
-              {health.reason} · {header.accounts.length} conta(s) de anúncio
+              {health.reason} · {header.accounts.length} {pl(header.accounts.length, 'conta')} de anúncio
               {header.lastSynced && <> · sincronizado {relative(header.lastSynced)}</>}
             </p>
           </div>
@@ -498,7 +498,7 @@ function MetricsPanel({ result, loading }: { result: MetricsResult | null; loadi
         {hasSales ? (
           <>
             <HeroCard label="ROAS" value={roasFmt(c.roas)} tone={roasTone} delta={<Delta cur={c.roas} prev={p.roas} />} sub="Faturamento ÷ investimento" />
-            <HeroCard label="Faturamento" value={formatBRL(c.revenue)} tone="#F7F5F1" delta={<Delta cur={c.revenue} prev={p.revenue} />} sub={`${int(c.purchases)} compra(s) no período`} />
+            <HeroCard label="Faturamento" value={formatBRL(c.revenue)} tone="#F7F5F1" delta={<Delta cur={c.revenue} prev={p.revenue} />} sub={`${int(c.purchases)} ${pl(int(c.purchases), 'compra')} no período`} />
           </>
         ) : main ? (
           <>
@@ -539,7 +539,7 @@ function MetricsPanel({ result, loading }: { result: MetricsResult | null; loadi
                     <p className="text-[13px] font-bold text-[#F7F5F1]">
                       <span className="mr-1.5">{lbl.emoji}</span>
                       {lbl.title}
-                      <span className="ml-2 font-mono text-[10px] font-normal text-[#8E8A86]">{k.campaigns} campanha(s) · gasto {formatBRL(k.spend)}</span>
+                      <span className="ml-2 font-mono text-[10px] font-normal text-[#8E8A86]">{k.campaigns} {pl(k.campaigns, 'campanha')} · gasto {formatBRL(k.spend)}</span>
                     </p>
                     <Delta cur={k.result} prev={before?.result ?? 0} />
                   </div>
@@ -741,7 +741,7 @@ function CampaignsPanel({ ws, clientId, result, loading, onReload }: { ws: strin
         <p className="flex items-center gap-2 px-1 text-[13px] font-semibold text-[#ECE9E3]">
           <Folder size={15} className="text-[#D7141F]" /> Gerenciador de anúncios
           <span className="font-mono text-[11px] font-normal text-[#8E8A86]">
-            {activeCount} ativa(s) de {result.campaigns.length}
+            {activeCount} {pl(activeCount, 'ativa')} de {result.campaigns.length}
           </span>
         </p>
         <div className="flex flex-wrap items-center gap-2">
@@ -911,7 +911,7 @@ function CreativesPanel({ result, loading }: { result: StructureResult | null; l
       <div className="mt-4 flex flex-col gap-3 rounded-[10px] border border-[#222225] bg-[#111113] p-3 md:flex-row md:items-center md:justify-between">
         <p className="flex items-center gap-2 px-1 text-[13px] font-semibold text-[#ECE9E3]">
           <Sparkles size={15} className="text-[#D7141F]" /> Criativos
-          <span className="font-mono text-[11px] font-normal text-[#8E8A86]">{list.length} anúncio(s)</span>
+          <span className="font-mono text-[11px] font-normal text-[#8E8A86]">{list.length} {pl(list.length, 'anúncio')}</span>
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" aria-label="Filtrar criativos" className="flex rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] p-0.5">
