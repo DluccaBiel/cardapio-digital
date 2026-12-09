@@ -172,12 +172,14 @@ export function Sidebar({
         <div className={['flex items-center', compact ? 'flex-col gap-2' : 'justify-between gap-2'].join(' ')}>
           {!compact && (
             <span className="font-mono text-[10px] font-mono uppercase tracking-[0.18em] text-[#86827D]">
-              {brand.name} v{brand.version}
+              {brand.name}
             </span>
           )}
-          <span className="rounded-[3px] border border-[#34D399]/50 px-2 py-0.5 font-mono text-[9px] font-semibold font-mono uppercase tracking-[0.14em] text-[#34D399]">
-            {envLabel}
-          </span>
+          {envLabel !== 'PROD' && (
+            <span className="rounded-[3px] border border-[#FBBF24]/50 px-2 py-0.5 font-mono text-[9px] font-semibold font-mono uppercase tracking-[0.14em] text-[#FBBF24]">
+              {envLabel}
+            </span>
+          )}
         </div>
       </div>
     </aside>

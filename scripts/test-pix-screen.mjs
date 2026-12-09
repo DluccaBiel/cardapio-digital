@@ -39,10 +39,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ucpix-'))
 const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--host-resolver-rules=MAP * ~NOTFOUND'] /* nunca a internet real */ })
 await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
   if (r.request().url().endsWith('/queue')) return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: queue }) })
+  if (r.request().url().endsWith('/report')) return r.fulfill({ contentType: 'application/json', body: '{"data":{"ok":true}}' }) // linha de status, não é Pix
   captured.push(JSON.parse(r.request().postData()))
   return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ data: { client_name: 'Cliente D' } }) })
 })
-await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ status: 302, headers: { location: 'https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X' } }))
+// Redireciona pela página (o 302 do Playwright não passa pela rota falsa da dLocal em janela aberta pela extensão).
+await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ contentType: 'text/html', body: `<script>location.replace('https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X')</script>` }))
 await ctx.route('https://facebook.dlocal.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>Meta</p><p>Valor a pagar: R$ ${shownAmount}</p><div class="copy-button"><button data-clipboard-text="${pix('D' + shownAmount)}">Copiar código</button></div>` }))
 await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   const u = new URL(r.request().url())
@@ -54,16 +56,17 @@ await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   return r.fulfill({ contentType: 'text/html; charset=utf-8', body: details() })
 })
 // Aba aberta pela extensão antes do Playwright interceptar cai em erro de DNS (só no teste): recarrega uma vez.
-ctx.on('page', (p) => { let n = 0; const iv = setInterval(() => { if (p.isClosed() || ++n > 20) return clearInterval(iv); if (p.url().startsWith('chrome-error')) p.reload().catch(() => undefined) }, 700) })
+ctx.on('page', (p) => { let n = 0; const iv = setInterval(() => { if (p.isClosed() || ++n > 90) return clearInterval(iv); if (p.url().startsWith('chrome-error')) p.evaluate(() => location.reload()).catch(() => p.reload().catch(() => undefined)) }, 700) })
 if (process.env.DBG) {
+  ctx.on('page', (p) => p.on('framenavigated', (fr) => fr === p.mainFrame() && console.log('NAV', (Date.now() % 100000), fr.url().slice(0, 90))))
   ctx.on('page', (p) => { p.on('console', (m) => console.log('CONSOLE', p.url().slice(0, 60), m.text().slice(0, 200))); p.on('pageerror', (e) => console.log('PAGEERR', e.message)) })
-  setTimeout(async () => { for (const p of ctx.pages()) console.log('DOM', p.url(), JSON.stringify(await p.evaluate(() => document.documentElement.innerText.slice(0, 300)).catch((e) => String(e)))) }, 25000)
+  setTimeout(async () => { for (const p of ctx.pages()) console.log('DOM', p.url(), JSON.stringify(await p.evaluate(() => document.documentElement.innerText.slice(0, 300)).catch((e) => String(e)))) }, Number(process.env.DBG_AT || 25000))
 }
 let [sw] = ctx.serviceWorkers()
 if (!sw) sw = await ctx.waitForEvent('serviceworker')
 await sw.evaluate(() => chrome.storage.local.set({ key: 'ck_live_teste' }))
 const tick = () => sw.evaluate(() => self.ucAutoTick())
-const reset = () => sw.evaluate(() => chrome.storage.local.set({ tried: {}, autoLock: 0 }))
+const reset = () => sw.evaluate(() => chrome.storage.local.set({ retryAt: {}, autoLock: 0 }))
 try {
   const r1 = await tick()
   log(mutations.length === 1, 'tenta primeiro o pedido direto (recusado: nada criado)')

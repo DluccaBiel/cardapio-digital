@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { cn, Modal } from '@/components/hub/ui'
-import { formatBRL } from '@/lib/format'
+import { formatBRL, pl } from '@/lib/format'
 import { createClient } from '@/lib/supabase'
 import { adsManagerUrl, CTA_OPTIONS, DEST_LABEL, KIND_LABEL, PRESETS, type Kind, type Structure } from '@/lib/campaigns/build'
 import type { Assets, IgMedia } from '@/lib/campaigns/meta'
@@ -384,7 +384,7 @@ export function OnboardScreen({ ws, accounts, templates, launches, missingScope,
           </div>
           {st && acc && (
             <p className="mt-3 text-[12px] text-[#8E8A86]">
-              {KIND_LABEL[kind]} · {DEST_LABEL[st.destination]} · {media.length} criativo(s) · {formatBRL(money(budget))}/dia em <b className="text-[#ECE9E3]">{acc.clientName ?? acc.name}</b>. Será criada <b className="text-[#ECE9E3]">pausada</b>.
+              {KIND_LABEL[kind]} · {DEST_LABEL[st.destination]} · {media.length} {pl(media.length, 'criativo')} · {formatBRL(money(budget))}/dia em <b className="text-[#ECE9E3]">{acc.clientName ?? acc.name}</b>. Será criada <b className="text-[#ECE9E3]">pausada</b>.
             </p>
           )}
           {error && <p role="alert" className="mt-3 rounded-[8px] border border-[#D7141F]/50 bg-[#D7141F]/10 p-2.5 text-[12px] text-[#FFB199]">{error}</p>}
@@ -411,7 +411,7 @@ export function OnboardScreen({ ws, accounts, templates, launches, missingScope,
                 <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-[13px]">
                   <span className="min-w-0 flex-1">
                     <b className="text-[#F7F5F1]">{l.name}</b>
-                    <span className="block text-[12px] text-[#8E8A86]">{accName(l.ad_account_id)} · {KIND_LABEL[l.kind]} · {formatBRL(l.daily_budget)}/dia · {l.meta_ad_ids.length} anúncio(s) · {new Date(l.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}</span>
+                    <span className="block text-[12px] text-[#8E8A86]">{accName(l.ad_account_id)} · {KIND_LABEL[l.kind]} · {formatBRL(l.daily_budget)}/dia · {l.meta_ad_ids.length} {pl(l.meta_ad_ids.length, 'anúncio')} · {new Date(l.created_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}</span>
                     {l.error && <span role="alert" className="block text-[12px] text-[#FF8A90]">{l.error}</span>}
                   </span>
                   <Status s={l.status} />
@@ -458,7 +458,7 @@ export function OnboardScreen({ ws, accounts, templates, launches, missingScope,
       {confirm && (
         <Modal title="Ativar campanha?" description={confirm.name} onClose={() => setConfirm(null)}>
           <p className="text-[13px] text-[#ECE9E3]">
-            Ao ativar, a campanha, o conjunto e os {confirm.meta_ad_ids.length} anúncio(s) passam a rodar e gastar até <b>{formatBRL(confirm.daily_budget)}/dia</b> na conta de <b>{accName(confirm.ad_account_id)}</b>.
+            Ao ativar, a campanha, o conjunto e os {confirm.meta_ad_ids.length} {pl(confirm.meta_ad_ids.length, 'anúncio')} passam a rodar e gastar até <b>{formatBRL(confirm.daily_budget)}/dia</b> na conta de <b>{accName(confirm.ad_account_id)}</b>.
           </p>
           <ConfirmButtons
             onNo={() => setConfirm(null)}

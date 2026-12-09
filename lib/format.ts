@@ -42,3 +42,8 @@ export function shortDate(iso: string | null | undefined): string {
   const d = new Date(iso)
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })
 }
+
+/** Plural simples em português: pl(1, 'conta') → "conta"; pl(3, 'conta') → "contas". */
+export function pl(n: number | null | undefined, word: string): string {
+  return Math.abs(Number(n ?? 0)) === 1 ? word : `${word}s`
+}

@@ -31,7 +31,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { currentISOWeek, formatBRL, shortDate } from '@/lib/format'
+import { currentISOWeek, formatBRL, shortDate, pl } from '@/lib/format'
 import type { MockClient, MockTag, Situation } from '@/lib/mock'
 import { cn, FieldLabel, Modal, TextInput, TextSelect, Toast, Toggle } from '@/components/hub/ui'
 import { useRouter } from 'next/navigation'
@@ -175,6 +175,9 @@ const PERIODS = [
   { key: 'custom', label: 'Personalizado' },
 ]
 
+/** Rótulo no singular para "1 compra", "1 conversa iniciada"… */
+const ONE: Record<string, string> = { sales: 'compra', messages: 'conversa iniciada', profile: 'visita ao perfil', traffic: 'visita ao site', engagement: 'engajamento', leads: 'cadastro', awareness: 'pessoa alcançada', other: 'clique' }
+
 function daysSince(iso: string) {
   return Math.floor((Date.now() - new Date(iso).getTime()) / DAY)
 }
@@ -250,7 +253,7 @@ export function OverviewScreen({
       if (!res.ok) return void refreshOnly()
       setAutoSync('done')
       if (res.ok) {
-        if (res.created) setToast(`${res.created} conta(s) nova(s) da Meta — aparecem no fim da lista, em azul.`)
+        if (res.created) setToast(`${res.created} ${pl(res.created, 'conta')} ${pl(res.created, 'nova')} da Meta — aparecem no fim da lista, em azul.`)
         router.refresh()
       }
     })
@@ -584,7 +587,7 @@ export function OverviewScreen({
         <KpiCard
           label="Clientes ativos"
           value={String(activeClients)}
-          sub={`com campanha rodando · ${clients.length} acompanhado(s)`}
+          sub={`com campanha rodando · ${clients.length} ${pl(clients.length, 'acompanhado')}`}
           icon={<Users size={18} strokeWidth={1.8} />}
         />
         <KpiCard
@@ -1487,7 +1490,7 @@ function CampaignCell({ client }: { client: MockClient }) {
         Ativa
       </span>
       <p className={cn('mt-1 truncate text-[10px]', risk ? 'text-[#FF9C7A]' : 'text-[#86827D]')}>
-        {risk ? client.healthReason : `Tudo certo · ${client.activeAdsets} conjunto(s)`}
+        {risk ? client.healthReason : `Tudo certo · ${client.activeAdsets} ${pl(client.activeAdsets, 'conjunto')}`}
       </p>
     </div>
   )
@@ -1503,7 +1506,7 @@ function TerminationCell({ client }: { client: MockClient }) {
     <div>
       <p className="tabular-nums text-[13px] text-[#DCD8D1]">{shortDate(client.termination)}</p>
       <p className={cn('mt-0.5 text-[10px] font-semibold', d < 0 ? 'text-[#6E6A66]' : d <= RISK_DAYS ? 'text-[#FF6A3D]' : 'text-[#86827D]')}>
-        {d < 0 ? 'encerrada' : d === 0 ? 'termina hoje' : `em ${d} dia(s)`}
+        {d < 0 ? 'encerrada' : d === 0 ? 'termina hoje' : `em ${d} ${pl(d, 'dia')}`}
       </p>
     </div>
   )
@@ -1893,7 +1896,7 @@ function CostCell({ client }: { client: MockClient }) {
     return (
       <div className="min-w-0">
         <p className="truncate text-[13px] font-bold tabular-nums text-[#F7F5F1]">{client.costPerResult == null ? '—' : formatBRL(client.costPerResult)}</p>
-        <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{(client.purchases ?? 0) > 0 ? `${client.purchases} compra(s) no pixel` : 'sem resultados no período'}</p>
+        <p className="mt-0.5 truncate text-[10px] text-[#86827D]">{(client.purchases ?? 0) > 0 ? `${client.purchases} ${pl(client.purchases, 'compra')} no pixel` : 'sem resultados no período'}</p>
       </div>
     )
   }
@@ -1923,7 +1926,7 @@ function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => voi
         return (
           <p key={t.kind} className="truncate text-[12px] leading-[18px] text-[#DCD8D1]">
             <span className="mr-1">{lbl.emoji}</span>
-            <b className="tabular-nums text-[#F7F5F1]">{t.result.toLocaleString('pt-BR')}</b> {lbl.result.toLowerCase()}
+            <b className="tabular-nums text-[#F7F5F1]">{t.result.toLocaleString('pt-BR')}</b> {t.result === 1 ? (ONE[t.kind] ?? lbl.result.toLowerCase()) : lbl.result.toLowerCase()}
             {t.kind === 'sales' && t.spend > 0 && t.revenue > 0 ? (
               <span className="text-[#34D399]"> · ROAS {(t.revenue / t.spend).toFixed(2).replace('.', ',')}x</span>
             ) : cost != null ? (
@@ -1933,7 +1936,7 @@ function ResultsCell({ client, onOpen }: { client: MockClient; onOpen: () => voi
         )
       })}
       <p className="mt-0.5 truncate text-[10px] font-semibold text-[#F0333D]">
-        {list.length} campanha(s){kinds.length > 3 ? ` · +${kinds.length - 3} objetivo(s)` : ''} · ver detalhes
+        {list.length} {pl(list.length, 'campanha')}{kinds.length > 3 ? ` · +${kinds.length - 3} ${pl(kinds.length - 3, 'objetivo')}` : ''} · ver detalhes
       </p>
     </button>
   )
@@ -1961,7 +1964,7 @@ function CampaignResultsModal({ client, onClose }: { client: MockClient; onClose
                   <span className="mr-1.5">{lbl.emoji}</span>
                   {lbl.title}
                   <span className="ml-2 font-mono text-[10px] font-normal text-[#8E8A86]">
-                    {camps.length} campanha(s) · gasto {formatBRL(t.spend)}
+                    {camps.length} {pl(camps.length, 'campanha')} · gasto {formatBRL(t.spend)}
                   </span>
                 </p>
               </header>

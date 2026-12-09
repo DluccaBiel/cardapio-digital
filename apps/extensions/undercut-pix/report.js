@@ -1,5 +1,5 @@
 // Relatório do que a extensão aprendeu. Só campos escolhidos: nunca a chave, o código Pix, valor, e-mail ou números.
-function pixReport({ version, recipe, learn, run, log, auto = true, autoLast, pixTemplate, tried }) {
+function pixReport({ version, recipe, learn, run, log, auto = true, autoLast, pixTemplate, tried, routes }) {
   const hide = (s) => String(s ?? '').replace(/000201\S*/g, '[pix]').replace(/ck_live_\S+/g, '[chave]').replace(/\S+@\S+/g, '[email]').replace(/\d[\d.,]*/g, '#').slice(0, 160)
   const step = (s, i) => `${i + 1}. ${s.type === 'amount' ? 'DIGITA O VALOR em' : 'clica em'} "${hide(s.label)}" (${hide(s.role)})${s.page ? ` · página ${hide(s.page)}` : ''}${s.box ? ` · janela "${hide(s.box)}"` : ''}${s.same > 1 ? ` · ATENÇÃO: ${Number(s.same)} iguais na tela` : ''}`
   const url = (u) => { try { const x = new URL(String(u).replace('{CONTA}', 'CONTA')); return hide(x.host + x.pathname) } catch { return '-' } }
@@ -7,6 +7,7 @@ function pixReport({ version, recipe, learn, run, log, auto = true, autoLast, pi
   out.push(`COLETA AUTOMÁTICA: ${auto ? 'ligada' : 'desligada'}`)
   out.push(pixTemplate ? `Pedido da Meta aprendido: ${hide(pixTemplate.name)} · doc ${String(pixTemplate.docId).replace(/\D/g, '')}` : 'Pedido da Meta: usando o padrão (ainda não reaprendeu pela tela)')
   out.push(`Pedidos esperando nova tentativa: ${Object.keys(tried || {}).length}`)
+  out.push(`Contas que geram pela tela (dLocal): ${Object.values(routes || {}).filter((r) => r === 'screen').length}`)
   if (autoLast) out.push(`Última coleta ${new Date(autoLast.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}:`, ...autoLast.lines.map((l) => `- ${String(l).replace(/000201\S*/g, '[pix]').replace(/\d{6,}/g, '#')}`))
   out.push('')
   if (recipe) out.push(`Passos de tela (modo antigo): ${recipe.steps.length}. Começa em: ${url(recipe.startUrl)}`, ...recipe.steps.map(step), '(o último passo é sempre seu)')

@@ -8,8 +8,9 @@ export function isDemoEnabled(): boolean {
 }
 
 export function appEnvLabel(): string {
-  const env = process.env['VERCEL_ENV']
+  const env = process.env['VERCEL_ENV'] ?? process.env['VERCEL_TARGET_ENV'] ?? process.env['NEXT_PUBLIC_VERCEL_ENV']
   if (env === 'production') return 'PROD'
   if (env === 'preview') return 'PREVIEW'
-  return 'DEV'
+  // Sem a variável da Vercel: build de produção = PROD; só o `next dev` é DEV.
+  return process.env.NODE_ENV === 'production' && !env ? 'PROD' : 'DEV'
 }

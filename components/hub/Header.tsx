@@ -16,12 +16,13 @@ import {
   Search,
   X,
 } from 'lucide-react'
+import { pl } from '@/lib/format'
 
 /** Evento global do botão "Sincronizar" do header (cancelable: a tela que tratar chama preventDefault). */
 export const SYNC_EVENT = 'undercut:sync'
 
 const roleLabel =(role: string) =>
-  ({ owner: 'OWNER', coordenador: 'COORDENADOR', editor: 'EDITOR', visualizador: 'VISUALIZADOR', colaborador: 'COLABORADOR' })[role] ?? role.toUpperCase()
+  ({ owner: 'Administrador', coordenador: 'Gestor', editor: 'Editor', visualizador: 'Leitura', colaborador: 'Colaborador' })[role] ?? role
 
 export function Header({
   workspace,
@@ -55,8 +56,8 @@ export function Header({
     const res = await syncMetaAction(workspace.slug)
     setSyncing(false)
     if (!res.ok) return setSoon(res.error)
-    const extra = res.errors.length ? ` · ${res.errors.length} aviso(s): ${res.errors[0]}` : ''
-    setSoon(`${res.total} conta(s) sincronizada(s) de ${res.businesses} portfólio(s)${res.created ? ` · ${res.created} nova(s)` : ''}${extra}`)
+    const extra = res.errors.length ? ` · ${res.errors.length} ${pl(res.errors.length, 'aviso')}: ${res.errors[0]}` : ''
+    setSoon(`${res.total} ${pl(res.total, 'conta')} ${pl(res.total, 'sincronizada')} de ${res.businesses} ${pl(res.businesses, 'portfólio')}${res.created ? ` · ${res.created} ${pl(res.created, 'nova')}` : ''}${extra}`)
     router.refresh()
   }
   const switcherRef = useRef<HTMLDivElement>(null)
@@ -102,7 +103,7 @@ export function Header({
           <img src={brand.logos.logoWhite} alt="" width={150} height={26} className="hidden h-[22px] w-auto transition-transform duration-300 group-hover:translate-x-0.5 sm:block md:h-[30px]" />
           <span className="hidden flex-col border-l border-[#2A2A2E] pl-3 font-mono text-[9px] uppercase leading-[1.5] tracking-[0.22em] text-[#8E8A86] lg:flex">
             <span>{brand.tagline}</span>
-            <span className="text-[#55555C]">Hub · v{brand.version}</span>
+            <span className="text-[#55555C]">Hub</span>
           </span>
         </Link>
 
@@ -173,7 +174,7 @@ export function Header({
             <>
               <span className="h-[7px] w-[7px] rounded-full bg-[#55555C]" aria-hidden="true" />
               <Clock size={13} strokeWidth={1.8} className="text-[#86827D]" />
-              <span className="text-[#86827D]">Sem contato de todas as extensões</span>
+              <span className="text-[#86827D]">Extensões offline</span>
             </>
           )}
         </div>

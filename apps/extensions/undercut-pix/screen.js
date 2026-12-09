@@ -90,7 +90,7 @@
   window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin)
   await wait(300) // o aviso chega à página de forma assíncrona: só clica depois
   next[0].click()
-  const open = await until(() => seen || third || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 45_000)
+  const open = await until(() => seen || third || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 75_000)
   if (!open) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('a Meta não mostrou o Pix depois de "Avançar". Confira a conta no Gerenciador.') }
   if (seen) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('Pix gerado pela tela; guardando…') }
   if (!third) { window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin); await wait(300); open.click() }

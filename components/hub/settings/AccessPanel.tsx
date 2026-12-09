@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { createAccessAction, newAccessLinkAction, newAccessPasswordAction, setAccessBlockedAction, updateAccessAction } from '@/app/a/[ws]/configuracoes/access-actions'
 import { Modal } from '@/components/hub/ui'
 import { ACCESS_MENUS, GESTOR_MENUS } from '@/lib/access-menus'
+import { pl } from '@/lib/format'
 
 export type SettingsAccess = {
   id: string
@@ -70,7 +71,7 @@ export function AccessPanel({ ws, accesses, clients, flash }: { ws: string; acce
                 <p className="text-[14px] font-bold text-[#F7F5F1]">{a.label}</p>
                 <p className="mt-0.5 break-all text-[12px] text-[#CFCBC4]">{a.email ?? 'E-mail ainda não criado'}</p>
                 <p className="mt-1 text-[12px] text-[#8E8A86]">
-                  Último acesso: {when(a.lastSignIn)} · {a.canEdit ? 'Ver e editar' : 'Só ver'} · {a.clients.length} cliente(s) seu(s)
+                  Último acesso: {when(a.lastSignIn)} · {a.canEdit ? 'Ver e editar' : 'Só ver'} · {a.clients.length} {pl(a.clients.length, 'cliente')} {pl(a.clients.length, 'seu')}
                 </p>
               </div>
               <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${a.state === 'active' ? 'bg-[#34D399]/12 text-[#6EE7B7]' : a.state === 'blocked' ? 'bg-[#D7141F]/15 text-[#FF8A90]' : 'bg-[#FBBF24]/12 text-[#FCD34D]'}`}>{STATE[a.state]}</span>

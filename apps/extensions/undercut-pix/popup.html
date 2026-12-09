@@ -1,12 +1,34 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Abastecimento PIX</title>
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;width:350px;background:#0b0b0c;color:#ece9e3;font:13px/1.45 system-ui,sans-serif;padding:14px}
-h1{font-size:15px;margin:0 0 10px}input{width:100%;height:34px;margin:0 0 8px;border:1px solid #2a2a2e;border-radius:5px;background:#111113;color:#ece9e3;padding:0 10px}
-button{cursor:pointer;border:0;border-radius:5px;padding:9px 12px;font-weight:600;width:100%;background:#d7141f;color:#fff}button.g{background:none;color:#8e8a86;font-weight:400}
-button:disabled{opacity:.5}ul{list-style:none;margin:8px 0;padding:0}li{border:1px solid #222225;border-radius:5px;padding:8px;margin-bottom:5px}small{color:#8e8a86;display:block}a{color:#ff8a90}#msg{margin:10px 0 0;white-space:pre-line}[hidden]{display:none!important}
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;width:360px;background:#0b0b0c;color:#ece9e3;font:13px/1.45 system-ui,sans-serif;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+h1{font-size:15px;margin:0;letter-spacing:.2px}h1 span{color:#d7141f}
+.dot{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#8e8a86}.dot i{width:8px;height:8px;border-radius:50%;background:#55555c}.dot.on i{background:#34d399}
+input{width:100%;height:36px;margin:0 0 8px;border:1px solid #2a2a2e;border-radius:6px;background:#111113;color:#ece9e3;padding:0 10px}
+button{cursor:pointer;border:0;border-radius:6px;padding:10px 12px;font-weight:600;width:100%;background:#d7141f;color:#fff}
+button.g{background:#18181b;color:#cfcbc4;font-weight:500}button.l{background:none;color:#8e8a86;font-weight:400;padding:6px}
+button:disabled{opacity:.5;cursor:default}
+.card{border:1px solid #222225;border-radius:8px;background:#111113;padding:10px 12px;margin:0 0 10px}
+.k{font:600 10px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em;color:#8e8a86}
+ul{list-style:none;margin:6px 0 0;padding:0}li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid #1c1c1f}li:first-child{border-top:0}
+li b{font-weight:600}small{color:#8e8a86;display:block}
+.row{display:flex;gap:8px}label.sw{display:flex;align-items:center;gap:8px;color:#cfcbc4;margin:2px 0 10px}label.sw input{width:auto;height:auto;margin:0}
+#msg{margin:8px 0 0;white-space:pre-line;color:#fcd34d;min-height:1em}[hidden]{display:none!important}
 </style></head><body>
-<h1>Abastecimento PIX</h1>
-<form id="login" hidden><input id="email" type="email" placeholder="E-mail do Undercut" required><input id="pass" type="password" placeholder="Senha" required><input id="wsp" placeholder="Workspace (se pedir)" hidden><button>Entrar</button></form>
-<section id="app" hidden><button id="cap">Guardar o Pix desta tela</button><small style="margin-top:6px">Abra o Pix na Meta antes de clicar.</small><div style="margin-top:10px;display:flex;gap:6px"><input id="amt" inputmode="decimal" placeholder="Valor que vou gerar" style="margin:0"><button id="learn" style="width:auto;white-space:nowrap">Ensinar</button></div><small id="recipe"></small><button class="g" id="rep">Copiar relatório</button><button class="g" id="halt" hidden>Parar</button><ul id="list"></ul><button class="g" id="out">Sair</button></section>
+<header><h1>Undercut <span>·</span> Abastecimento PIX</h1><span class="dot" id="dot"><i></i><span id="dotTxt">—</span></span></header>
+<form id="login" hidden>
+  <p style="margin:0 0 10px;color:#8e8a86">Entre com o mesmo e-mail e senha do Undercut. Cada pessoa usa o próprio login e vê só as contas dela.</p>
+  <input id="email" type="email" placeholder="E-mail do Undercut" required autocomplete="username">
+  <input id="pass" type="password" placeholder="Senha" required autocomplete="current-password">
+  <input id="wsp" placeholder="Workspace (se pedir)" hidden><button>Entrar</button>
+</form>
+<section id="app" hidden>
+  <div class="card"><div class="k">Esperando o Pix</div><ul id="list"></ul></div>
+  <div class="card"><div class="k">Última rodada</div><div id="last" style="margin-top:4px;color:#cfcbc4;white-space:pre-line">—</div></div>
+  <label class="sw"><input type="checkbox" id="auto"> Gerar sozinha (a cada 30 s, com o Chrome aberto e o Facebook logado)</label>
+  <div class="row"><button id="now">Gerar agora</button><button class="g" id="cap" title="Abra o Pix na Meta antes">Guardar Pix da tela</button></div>
+  <div class="row" style="margin-top:6px"><button class="l" id="rep">Copiar diagnóstico</button><button class="l" id="out">Sair</button></div>
+</section>
 <p id="msg" role="status"></p><script src="report.js"></script><script src="reader.js"></script><script src="popup.js"></script></body></html>
