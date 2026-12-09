@@ -52,5 +52,6 @@ describe('leads dos anúncios', () => {
   })
   it('marca quando a mesma pessoa envia de novo', () => {
     expect(leadMessage(adLeadSchema.parse({ ...base, nivel: 'A', verba: 'Não tenho verba agora' }), '61999991234', new Date(), true)).toContain('LEAD C* — LP (enviou de novo)')
+    expect(leadMessage(adLeadSchema.parse({ ...base, verba: 'Não tenho verba agora' }), '61999991234')).toContain('Chame em até 1 minuto')
   })
 })
