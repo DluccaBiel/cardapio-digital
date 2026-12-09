@@ -206,6 +206,7 @@ Você está rodando **no computador do usuário**, com acesso ao filesystem e ao
 - O Pix da Meta costuma não trazer valor nem conta no código: o vínculo vem do número da conta lido na tela. Extensão `apps/extensions/undercut-pix` só lê (não gera/paga); API `/api/v1/pix/{queue,capture}`.
 - **Pedido automático por dia da semana** (06/12/2026): regra da conta → "Pedir sozinho em dias da semana" (`pix_rules.daily_days`, null = todo dia; valor = `daily_amount` ou o valor fixo), criado a partir das 7h (São Paulo) por `ensureDaily` (tela e fila da extensão). Nada vem marcado por saldo baixo: a pessoa escolhe. Migration `20261206120000_pix_rule_days.sql`.
 - Extensão v0.10.0: gera em janela **minimizada** (`awake.js`); só se falhar antes de gerar, repete numa janela à frente.
+- **Extensão v0.11.0 (09/12/2026)**: sem botão flutuante/"Ensinar" (`gen.js` sem UI); relógio 30 s; conta sem código no pedido direto segue a tela na mesma rodada; rota por conta lembrada (`routes`); até 3 telas em paralelo; `retryAt` (3 min se nada foi gerado, 15 min se algo pode ter sido). Download público `/extensoes/undercut-pix.zip` (card "Instalar a extensão" na tela quando parada) — cada pessoa (ex.: gestor) usa o próprio login e Facebook. Testes: `scripts/test-pix-{fast,screen,auto,kick}.mjs`.
 - Testes: `tests/pix.test.ts`, `node scripts/e2e-pix.mjs` (27/27, WhatsApp falso). Teste real só no grupo "Eu" (QR falso). Migration `20261203190000_pix_topups.sql`.
 
 ## 🚀 Onboard — campanhas Meta padronizadas (07/12/2026)

@@ -1,17 +1,14 @@
-// Reinjeta o leitor quando a página da Meta troca durante Ensinar/Gerar, só na aba escolhida. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.11.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
-const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
-const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['reader.js', 'report.js', 'engine.js'] }).catch(() => undefined)
-
-chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
-  if (info.status !== 'complete' || !META.test(tab.url || '')) return
-  const { learn, run } = await chrome.storage.local.get(['learn', 'run'])
-  if ((learn && learn.tabId === tabId) || (run && run.tabId === tabId)) inject(tabId)
-})
+// Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
+let chain = Promise.resolve()
+const locked = (fn) => (chain = chain.then(fn, fn))
+const edit = (name, fn) => locked(async () => { const o = (await chrome.storage.local.get(name))[name] || {}; const r = await fn(o); await chrome.storage.local.set({ [name]: o }); return r })
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id) return
-  if (msg.type === 'inject') { inject(msg.tabId).then(() => reply({ ok: true })); return true }
+  // "Gerar agora" do ícone da extensão.
+  if (msg.type === 'runNow') { chrome.storage.local.set({ retryAt: {}, autoLock: 0 }).then(() => self.ucAutoTick()).then((r) => reply(r)); return true }
   if (msg.type === 'queue') {
     ;(async () => {
       const { key } = await chrome.storage.local.get('key')
@@ -31,9 +28,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       if (u.protocol !== 'https:' || !/(^|\.)ebanx\.com$/.test(u.hostname)) return { ok: false, message: 'A Meta mandou para um site que não é a EBANX. Não abri.' }
       const tab = await chrome.tabs.create({ url: u.href, active: false })
-      const { pending = {} } = await chrome.storage.local.get('pending')
-      pending[tab.id] = { account_id: msg.account_id, amount: msg.amount, client_name: msg.client_name, at: Date.now() }
-      await chrome.storage.local.set({ pending })
+      await edit('pending', (p) => { p[tab.id] = { account_id: msg.account_id, amount: msg.amount, client_name: msg.client_name, at: Date.now(), close: true } })
       return { ok: true }
     })().then(reply)
     return true
@@ -48,11 +43,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === 'pendingDone') {
     ;(async () => {
-      const { pending = {} } = await chrome.storage.local.get('pending')
-      const mine = sender.tab && pending[sender.tab.id]
-      if (sender.tab) delete pending[sender.tab.id]
-      await chrome.storage.local.set({ pending })
-      if (mine?.close) setTimeout(() => chrome.tabs.remove(sender.tab.id).catch(() => undefined), 4000) // aba aberta pela coleta automática
+      const mine = await edit('pending', (p) => { const m = sender.tab && p[sender.tab.id]; if (sender.tab) delete p[sender.tab.id]; return m })
+      if (mine?.close) setTimeout(() => (mine.win ? chrome.windows.remove(mine.win) : chrome.tabs.remove(sender.tab.id)).catch(() => undefined), 4000) // aba aberta pela coleta automática
       if (mine && msg.line) await chrome.storage.local.set({ screenLast: { at: Date.now(), line: `${mine.client_name}: ${msg.line}` } })
       return true
     })().then(reply)
@@ -64,7 +56,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return true
   }
   if (msg.type === 'screenDone') {
-    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); if (sender.tab && screenJobs[sender.tab.id]) { screenJobs[sender.tab.id].result = msg.line; await chrome.storage.local.set({ screenJobs }) } return true })().then(reply)
+    edit('screenJobs', (j) => { if (sender.tab && j[sender.tab.id]) j[sender.tab.id].result = msg.line; return true }).then(reply)
     return true
   }
   // "Abrir PIX": a Meta manda para a página dela de pagamento de terceiros; só abre esse endereço exato.
@@ -76,10 +68,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       let u
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       if (u.protocol !== 'https:' || u.hostname !== 'www.facebook.com' || !u.pathname.startsWith('/billing_interfaces/third_party_initialization/')) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
-      const tab = (await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })).tabs[0]
-      const { pending = {} } = await chrome.storage.local.get('pending')
-      pending[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true }
-      await chrome.storage.local.set({ pending })
+      const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
+      const tab = win.tabs[0]
+      await edit('pending', (p) => { p[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id } })
       return { ok: true }
     })().then(reply)
     return true
@@ -99,16 +90,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 })
 
 // ---------- coleta automática ----------
-// A cada minuto: se há pedido esperando o Pix, usa uma aba do Gerenciador (abre uma, se não houver) e gera sozinho.
-// Cada pedido é tentado no máximo 1 vez a cada 15 min (nunca gera dois Pix seguidos para o mesmo pedido).
+// A cada 30 s: se há pedido esperando o Pix, gera sozinho. Contas que já se sabe que usam a TELA vão direto para ela
+// (várias ao mesmo tempo, cada uma na própria janela minimizada); as outras usam o pedido direto da Meta numa aba
+// do Gerenciador. Repetição do mesmo pedido: 15 min se algo pode ter sido gerado; 3 min se nada foi gerado.
 const AUTO = 'uc-pix-auto'
 const ADS = 'https://adsmanager.facebook.com/adsmanager/billing_hub/accounts'
+const SCREEN_PARALLEL = 3
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
-chrome.runtime.onInstalled.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
-chrome.runtime.onStartup.addListener(() => chrome.alarms.create(AUTO, { periodInMinutes: 1 }))
+const ensureAlarm = () => chrome.alarms.create(AUTO, { periodInMinutes: 0.5 })
+chrome.runtime.onInstalled.addListener(ensureAlarm)
+chrome.runtime.onStartup.addListener(ensureAlarm)
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
 // Garante o relógio sempre que o service worker sobe (recarga, atualização, Chrome reaberto): sem ele a coleta para em silêncio.
-chrome.alarms.get(AUTO).then((a) => { if (!a) chrome.alarms.create(AUTO, { periodInMinutes: 1 }) })
+chrome.alarms.get(AUTO).then((a) => { if (!a || a.periodInMinutes !== 0.5) ensureAlarm() })
 // A tela "Abastecimento PIX" do Undercut avisa quando há pedido esperando: começa na hora.
 // Se já estiver rodando, roda de novo assim que terminar.
 let again = false
@@ -127,11 +121,16 @@ async function badge(n, color = '#d7141f') {
 }
 async function tabReady(id, ms = 40_000) {
   const t0 = Date.now()
-  while (Date.now() - t0 < ms) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) return false; if (t.status === 'complete') return true; await wait(500) }
+  while (Date.now() - t0 < ms) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) return false; if (t.status === 'complete') return true; await wait(400) }
   return false
 }
+/** Nada foi gerado (pode tentar de novo logo). */
+const NOTHING = /Nada foi gerado|não respondeu|Sem resposta|demorou demais|não mostrou o Pix depois|Faça login/
+/** Próxima tentativa do pedido conforme o que aconteceu. */
+const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
+
 self.ucAutoTick = async function () {
-  const { key, auto = true, autoLock = 0, tried = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'tried'])
+  const { key, auto = true, autoLock = 0, retryAt = {}, routes = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'retryAt', 'routes'])
   if (!key) return 'sem login'
   if (Date.now() - autoLock < 4 * 60_000) return 'já rodando'
   const { pending = {} } = await chrome.storage.local.get('pending')
@@ -145,36 +144,48 @@ self.ucAutoTick = async function () {
   await badge(items.length)
   if (!auto) return 'desligado'
   const now = Date.now()
-  for (const id of Object.keys(tried)) if (now - tried[id] > 60 * 60_000) delete tried[id]
-  const todo = items.filter((i) => !(tried[i.id] && now - tried[i.id] < 15 * 60_000))
+  for (const id of Object.keys(retryAt)) if (now > retryAt[id] + 60 * 60_000) delete retryAt[id]
+  // retryAt[id] = a partir de quando o pedido pode ser tentado de novo.
+  const todo = items.filter((i) => !(retryAt[i.id] && now < retryAt[i.id]))
   if (!todo.length) return 'nada novo'
-  await chrome.storage.local.set({ autoLock: now, tried: { ...tried, ...Object.fromEntries(todo.map((i) => [i.id, now])) } })
+  await chrome.storage.local.set({ autoLock: now, retryAt: { ...retryAt, ...Object.fromEntries(todo.map((i) => [i.id, now + 15 * 60_000])) } })
+  const direct = todo.filter((i) => routes[String(i.account_id)] !== 'screen')
+  const screen = todo.filter((i) => routes[String(i.account_id)] === 'screen')
+  const lines = []
+  const result = {} // id → linha
   let opened = null
   try {
-    let [tab] = await chrome.tabs.query({ url: 'https://adsmanager.facebook.com/*' })
-    if (!tab) { tab = opened = await chrome.tabs.create({ url: ADS, active: false }); await tabReady(tab.id) }
-    let res = null
-    for (let i = 0; i < 12 && !res; i++) { // espera a página carregar a sessão
-      res = await chrome.tabs.sendMessage(tab.id, { type: 'autoGenerate', items: todo }).catch(() => null)
-      if (res?.retry) res = null
-      if (!res && i === 4) { await chrome.tabs.reload(tab.id).catch(() => undefined); await tabReady(tab.id) } // página travada: recarrega uma vez
-      if (!res) await wait(2500)
+    if (direct.length) {
+      let [tab] = await chrome.tabs.query({ url: 'https://adsmanager.facebook.com/*' })
+      if (!tab) { tab = opened = await chrome.tabs.create({ url: ADS, active: false }); await tabReady(tab.id) }
+      let res = null
+      for (let i = 0; i < 16 && !res; i++) { // espera a página carregar a sessão
+        res = await chrome.tabs.sendMessage(tab.id, { type: 'autoGenerate', items: direct }).catch(() => null)
+        if (res?.retry) res = null
+        if (!res && i === 6) { await chrome.tabs.reload(tab.id).catch(() => undefined); await tabReady(tab.id) } // página travada: recarrega uma vez
+        if (!res) await wait(1500)
+      }
+      if (!res) for (const i of direct) result[i.id] = `${i.client_name}: a aba do Gerenciador não respondeu. Faça login no Facebook neste Chrome.`
+      for (const l of res?.lines || []) { const it = direct.find((i) => l.startsWith(`${i.client_name}:`)); if (it) result[it.id] = l; else lines.push(l) }
+      // Conta que recusou o pedido direto (ou não devolveu código): da próxima vez já vai direto para a tela.
+      for (const it of res?.screen || []) { routes[String(it.account_id)] = 'screen'; screen.push(it) }
+      if (res?.screen?.length) await chrome.storage.local.set({ routes })
     }
-    if (!res) { // nada foi pedido à Meta: libera os pedidos para a próxima volta
-      const { tried: t = {} } = await chrome.storage.local.get('tried')
-      for (const i of todo) delete t[i.id]
-      await chrome.storage.local.set({ tried: t })
-    }
-    const lines = res?.lines || ['A aba do Gerenciador não respondeu. Faça login no Facebook.']
-    // Contas que recusaram o pedido direto: segue a tela, uma por vez, cada uma na própria aba.
-    for (const it of (res?.screen || []).slice(0, 15)) lines.push(await screenJob(it))
-    await chrome.storage.local.set({ autoLast: { at: Date.now(), lines } })
+    // Tela: várias ao mesmo tempo (cada uma na própria janela minimizada).
+    const queueS = [...screen]
+    await Promise.all(Array.from({ length: Math.min(SCREEN_PARALLEL, queueS.length) }, async () => {
+      for (let it = queueS.shift(); it; it = queueS.shift()) result[it.id] = await screenJob(it)
+    }))
+    for (const it of todo) if (result[it.id]) lines.push(result[it.id])
+    const { retryAt: t = {} } = await chrome.storage.local.get('retryAt')
+    for (const it of todo) t[it.id] = nextTry(result[it.id], Date.now())
+    await chrome.storage.local.set({ retryAt: t, autoLast: { at: Date.now(), lines } })
     await reportLines(key, todo, lines)
     return lines.join('\n')
   } finally {
-    if (opened) await wait(3000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
+    if (opened) await wait(2000).then(() => chrome.tabs.remove(opened.id).catch(() => undefined))
     await chrome.storage.local.set({ autoLock: 0 })
-    if (again) { again = false; setTimeout(() => self.ucAutoTick(), 3000) }
+    if (again) { again = false; setTimeout(() => self.ucAutoTick(), 2000) }
   }
 }
 
@@ -219,10 +230,10 @@ async function screenTry(item, visible) {
     visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
   )
   const tab = win.tabs[0]
-  const { screenJobs = {} } = await chrome.storage.local.get('screenJobs')
-  for (const [id, j] of Object.entries(screenJobs)) if (Date.now() - j.at > 10 * 60_000) delete screenJobs[id]
-  screenJobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
-  await chrome.storage.local.set({ screenJobs })
+  await edit('screenJobs', (jobs) => {
+    for (const [id, j] of Object.entries(jobs)) if (Date.now() - j.at > 10 * 60_000) delete jobs[id]
+    jobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
+  })
   let line = null
   const t0 = Date.now()
   while (!line && Date.now() - t0 < 120_000) {
@@ -231,9 +242,7 @@ async function screenTry(item, visible) {
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
     line = s[tab.id]?.result || null
   }
-  const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
-  delete s[tab.id]
-  await chrome.storage.local.set({ screenJobs: s })
+  await edit('screenJobs', (jobs) => { delete jobs[tab.id] })
   await wait(4000) // deixa a Meta terminar de gravar antes de fechar
   await chrome.windows.remove(win.id).catch(() => undefined)
   return line || `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi guardado.`

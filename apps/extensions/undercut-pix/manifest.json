@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.10.1",
-  "description": "Coleta sozinha o Pix de cada cliente que espera no Undercut (pedido da Meta ou pela tela, só PIX, EBANX ou dLocal), confere conta e valor e guarda para o seu OK.",
+  "version": "0.11.0",
+  "description": "Gera sozinha o Pix de cada pedido que espera no Undercut (pedido da Meta ou pela tela, só PIX, EBANX ou dLocal), confere conta e valor e guarda para o seu OK. Sem botão na página.",
   "permissions": [
     "storage",
     "activeTab",
@@ -56,9 +56,7 @@
       ],
       "js": [
         "reader.js",
-        "report.js",
-        "engine.js",
-        "float.js",
+        "gen.js",
         "screen.js"
       ],
       "run_at": "document_idle"

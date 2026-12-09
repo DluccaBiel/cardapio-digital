@@ -1,7 +1,9 @@
+// Ícone da extensão: login, fila, última rodada e "Gerar agora". A geração em si roda no background (sem botão na página).
 const HUB = 'https://undercuthub.vercel.app'
 const $ = (id) => document.getElementById(id)
-const say = (t) => { $('msg').textContent = t }
+const say = (t) => { $('msg').textContent = t || '' }
 const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+const hhmm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 async function api(path, opts = {}) {
   const { key } = await chrome.storage.local.get('key')
   const r = await fetch(`${HUB}/api/v1${path}`, { ...opts, headers: { 'Content-Type': 'application/json', ...(key ? { 'X-API-Key': key } : {}) } })
@@ -11,21 +13,25 @@ async function api(path, opts = {}) {
   return j.data
 }
 async function show() {
-  const { key } = await chrome.storage.local.get('key')
+  const { key, auto = true } = await chrome.storage.local.get(['key', 'auto'])
   $('login').hidden = Boolean(key); $('app').hidden = !key
-  if (key) list()
+  $('dot').classList.toggle('on', Boolean(key && auto)); $('dotTxt').textContent = !key ? 'sem login' : auto ? 'automática' : 'pausada'
+  $('auto').checked = auto
+  if (key) { list(); last() }
+}
+async function last() {
+  const { autoLast } = await chrome.storage.local.get('autoLast')
+  $('last').textContent = autoLast ? `${hhmm(autoLast.at)} · ${autoLast.lines.length ? autoLast.lines.join('\n') : 'nada para gerar'}` : 'Ainda não rodou.'
 }
 async function list() {
   try {
     const q = await api('/pix/queue')
     $('list').replaceChildren(...q.map((t) => {
-      const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('small'), a = document.createElement('a')
-      b.textContent = `${t.client_name} · ${brl(t.amount)}`; s.textContent = `${t.account_name} · ${t.account_id}`
-      const g = document.createElement('button'); g.textContent = 'Gerar (repetir passos)'; g.style.marginTop = '6px'; g.addEventListener('click', () => start(t))
-      a.textContent = 'Abrir pagamento na Meta'; a.target = '_blank'; a.rel = 'noreferrer'; a.href = `https://business.facebook.com/billing_hub/payment_settings?asset_id=${encodeURIComponent(t.account_id)}`
-      li.append(b, s, a, g); return li
+      const li = document.createElement('li'), a = document.createElement('div'), b = document.createElement('b'), s = document.createElement('small'), v = document.createElement('b')
+      b.textContent = t.client_name; s.textContent = t.account_name; v.textContent = brl(t.amount)
+      a.append(b, s); li.append(a, v); return li
     }))
-    if (!q.length) say('Nenhum pedido esperando Pix.')
+    if (!q.length) { const li = document.createElement('li'); li.textContent = 'Nenhum pedido esperando. ✓'; li.style.color = '#8e8a86'; $('list').append(li) }
   } catch (e) { say(e.message) }
 }
 $('login').addEventListener('submit', async (ev) => {
@@ -35,10 +41,19 @@ $('login').addEventListener('submit', async (ev) => {
     if (!deviceId) { deviceId = `pix-${crypto.randomUUID().slice(0, 18)}`; await chrome.storage.local.set({ deviceId }) }
     const d = await api('/extension-auth/login', { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('pass').value, workspace_slug: $('wsp').value.trim() || undefined, device_id: deviceId, device_label: 'Pix', extension: 'undercut-pix' }) })
     if (d.needs_workspace) { $('wsp').hidden = false; return say(`Escreva um destes workspaces:\n${d.workspaces.map((w) => w.slug).join('\n')}`) }
-    $('pass').value = ''; await chrome.storage.local.set({ key: d.key }); say(''); show()
+    $('pass').value = ''; await chrome.storage.local.set({ key: d.key, routes: {}, retryAt: {} }); say(''); show()
+    chrome.runtime.sendMessage({ type: 'runNow' }).catch(() => undefined)
   } catch (e) { say(e.message) }
 })
-$('out').addEventListener('click', async () => { await chrome.storage.local.remove('key'); show() })
+$('out').addEventListener('click', async () => { await chrome.storage.local.remove(['key', 'routes', 'retryAt', 'autoLast']); show() })
+$('auto').addEventListener('change', async (e) => { await chrome.storage.local.set({ auto: e.target.checked }); show() })
+$('now').addEventListener('click', async () => {
+  $('now').disabled = true; say('Gerando… pode fechar esta janela, continua sozinha.')
+  const r = await chrome.runtime.sendMessage({ type: 'runNow' }).catch(() => null)
+  $('now').disabled = false
+  say(r === 'já rodando' ? 'Já está gerando. Aguarde a rodada terminar.' : r === 'nada novo' ? 'Nada esperando o Pix.' : '')
+  list(); last()
+})
 $('cap').addEventListener('click', async () => {
   $('cap').disabled = true; say('Lendo a tela…')
   try {
@@ -52,40 +67,9 @@ $('cap').addEventListener('click', async () => {
     say(`Guardado: ${d.client_name} · ${brl(res[0].amount)}\nConfira e dê o OK no Undercut.`); list()
   } catch (e) { say(e.message) } finally { $('cap').disabled = false }
 })
-const META = /^https:\/\/([a-z-]+\.)*facebook\.com\//
-const allow = async () => true // permissão do Facebook já vem na instalação (botão flutuante)
-async function status() {
-  const { recipe, learn, run, lastMessage } = await chrome.storage.local.get(['recipe', 'learn', 'run', 'lastMessage'])
-  $('recipe').textContent = learn ? 'Ensinando agora…' : recipe ? `Já aprendi ${recipe.steps.length} passos.` : 'Ainda não aprendi.'
-  $('halt').hidden = !learn && !run
-  if (lastMessage) { say(lastMessage); chrome.storage.local.remove('lastMessage') }
-}
-$('learn').addEventListener('click', async () => {
-  const amount = Number($('amt').value.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
-  if (!(amount >= 1)) return say('Escreva o valor que você vai gerar.')
-  if (!(await allow())) return say('Preciso da permissão do Facebook para aprender.')
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!META.test(tab?.url || '')) return say('Abra a página de pagamento da conta na Meta antes.')
-  const id = ['asset_id', 'act', 'account_id', 'payment_account_id'].map((k) => new URL(tab.url).searchParams.get(k)?.replace('act_', '')).find((v) => /^\d{5,25}$/.test(v || ''))
-  if (!id) return say('O endereço desta página não mostra o número da conta. Abra o pagamento da conta e tente de novo.')
-  await chrome.storage.local.remove('run')
-  await chrome.storage.local.set({ learn: { at: Date.now(), steps: [], amount, tabId: tab.id, startUrl: tab.url.replaceAll(id, '{CONTA}') } })
-  await chrome.runtime.sendMessage({ type: 'inject', tabId: tab.id }); window.close()
-})
-async function start(t) {
-  const { recipe } = await chrome.storage.local.get('recipe')
-  if (!recipe) return say('Ensine uma vez antes.')
-  if (!(await allow())) return say('Preciso da permissão do Facebook.')
-  const url = recipe.startUrl.replaceAll('{CONTA}', t.account_id)
-  if (!META.test(url)) return say('Endereço aprendido inválido. Ensine de novo.')
-  await chrome.storage.local.remove('learn')
-  const tab = await chrome.tabs.create({ url: 'about:blank', active: false })
-  await chrome.storage.local.set({ run: { account_id: t.account_id, amount: t.amount, step: 0, at: Date.now(), stepAt: Date.now(), tabId: tab.id } })
-  await chrome.tabs.update(tab.id, { url, active: true })
-}
-$('halt').addEventListener('click', async () => { await chrome.storage.local.remove(['learn', 'run']); say('Parado.'); status() })
 $('rep').addEventListener('click', async () => {
-  const s = await chrome.storage.local.get(['recipe', 'learn', 'run', 'log', 'auto', 'autoLast', 'pixTemplate', 'tried']) // sem a chave
-  try { await navigator.clipboard.writeText(pixReport({ version: chrome.runtime.getManifest().version, ...s })); say('Relatório copiado. Cole na conversa.') } catch { say('Não consegui copiar. Tente de novo.') }
+  const s = await chrome.storage.local.get(['log', 'auto', 'autoLast', 'pixTemplate', 'retryAt', 'routes']) // sem a chave
+  try { await navigator.clipboard.writeText(pixReport({ version: chrome.runtime.getManifest().version, ...s, tried: s.retryAt })); say('Diagnóstico copiado. Cole na conversa.') } catch { say('Não consegui copiar.') }
 })
-show(); status()
+chrome.storage.onChanged.addListener((c) => { if (c.autoLast) last() })
+show()

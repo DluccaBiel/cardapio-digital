@@ -258,6 +258,9 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         <Tile label="Prontos · saindo" value={`${ready.length} · ${sending.length}`} sub={ready.length + sending.length ? formatBRL(total([...ready, ...sending])) : 'Nada na fila'} lamp={failed.length ? 'risk' : ready.length + sending.length ? 'ok' : 'off'} />
       </div>
 
+      {/* Extensão parada: como instalar (cada pessoa no próprio Chrome, com o próprio login) */}
+      {!extOn && <InstallExtension seenBefore={Boolean(live.extensionSeenAt)} />}
+
       {/* Etapas */}
       <ol className="mt-3 grid list-none grid-cols-3 gap-1.5 p-0 text-center md:gap-3">
         {[
@@ -498,6 +501,24 @@ function DaysBadge({ a }: { a: PixAccount }) {
   if (d === null) return <span className="text-[12px] text-[#6F6B66]">—</span>
   const tone = d < 1 ? 'border-[#FF5A64]/50 bg-[#FF5A64]/10 text-[#FF8A90]' : a.suggestion.due ? 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]' : 'border-[#2A2A2E] text-[#AFAAA3]'
   return <span className={cn('whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums', tone)}>{d < 1 ? 'acaba hoje' : `${Math.floor(d)} dia(s)`}</span>
+}
+
+function InstallExtension({ seenBefore }: { seenBefore: boolean }) {
+  return (
+    <details className="mt-3 rounded-[8px] border border-[#222225] bg-[#111113] px-4 py-3 text-[13px] text-[#CFCBC4]" open={!seenBefore}>
+      <summary className="cursor-pointer select-none font-semibold text-[#F7F5F1]">
+        {seenBefore ? 'Extensão parada — abra o Chrome do computador com o Facebook logado' : 'Instalar a extensão do Abastecimento PIX (uma vez, no seu Chrome)'}
+      </summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-[12px] leading-relaxed text-[#AFAAA3]">
+        <li>
+          <a href="/extensoes/undercut-pix.zip" download className="font-semibold text-[#FF8A90] underline">Baixe a extensão</a> e descompacte a pasta.
+        </li>
+        <li>No Chrome, abra <span className="font-mono">chrome://extensions</span>, ligue o Modo do desenvolvedor e clique em Carregar sem compactação → escolha a pasta.</li>
+        <li>Clique no ícone da extensão e entre com o seu e-mail e senha do Undercut.</li>
+        <li>Deixe o Chrome aberto com o seu Facebook logado. Os pedidos daqui viram Pix sozinhos — nada aparece na tela do Facebook, e nada é enviado sem o seu OK.</li>
+      </ol>
+    </details>
+  )
 }
 
 function Tile({ label, value, sub, lamp, href }: { label: string; value: string; sub: string; lamp: 'ok' | 'risk' | 'off'; href?: string }) {

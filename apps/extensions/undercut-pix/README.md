@@ -1,6 +1,6 @@
 # Undercut · Abastecimento PIX (extensão)
 Instalar: `chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação → esta pasta.
-Fluxo: abra o Pix na Meta → clique na extensão → **Guardar o Pix desta tela** → confira e dê o OK no Undercut.
+Fluxo (v0.11.0): entre com o login do Undercut no ícone da extensão e deixe o Chrome aberto com o Facebook logado. Cada pedido em "Esperando o Pix da Meta" vira Pix sozinho (a cada 30 s, ou na hora com a tela do Undercut aberta) → confira e dê o OK no Undercut. Cada pessoa (ex.: gestor com workspace próprio) usa o próprio login e só vê as próprias contas. Baixar: `/extensoes/undercut-pix.zip` (link na tela Abastecimento PIX).
 **Ensinar:** abra o pagamento da conta na Meta, escreva o valor, clique em **Ensinar** e gere o Pix como sempre. **Gerar:** em cada pedido da fila, repete os passos e PARA; o clique que gera o Pix é seu. Depois guarda sozinha.
 Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pagar ou remover. Não guarda valor, conta, código nem o que você digita. Não paga e não envia. Permissão do Facebook (adsmanager/business/www) vem na instalação para o botão flutuante (exceção à regra de hosts, pedida pelo usuário em 04/12/2026).
 
@@ -32,3 +32,14 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 
 - A geração pela tela abre a conta numa **janela minimizada** (nada aparece na frente). O `awake.js` (registrado só durante a coleta, só em abas que já nascem escondidas) faz a página da Meta se ver visível, para ela mostrar o "Valor total".
 - Se a tela escondida falhar **antes** de gerar qualquer coisa (não leu o valor total, não abriu "Adicionar fundos"…), tenta de novo uma vez numa janela à frente, que fecha sozinha. A linha do painel diz "(escondido não deu: …)" quando isso acontece.
+
+## v0.11.0 (09/12/2026) — sem botão, mais rápida
+
+- **Sem botão flutuante e sem "Ensinar"** na página da Meta: `float.js`/`engine.js` saíram; a geração fica em `gen.js` (sem UI). O ícone da extensão mostra login, fila, última rodada, **Gerar agora** e **Guardar Pix da tela** (reserva manual).
+- **Relógio a cada 30 s** (era 1 min).
+- **Conta sem código** (a Meta responde ao pedido direto sem código e sem tela da EBANX — Alva/Pingo) → segue a TELA na mesma rodada (antes parava com "não devolveu código nem tela").
+- **Rota lembrada por conta** (`routes`): conta que já usou a tela vai direto para ela, sem repetir o pedido direto.
+- **Telas em paralelo** (até 3 contas ao mesmo tempo, cada uma na própria janela minimizada) — gravações de `screenJobs`/`pending` em fila (`edit`).
+- **Nova tentativa**: `retryAt` por pedido — 3 min quando nada foi gerado, 15 min quando algo pode ter sido gerado.
+- Espera depois de "Avançar": 75 s (era 45 s).
+- Testes: `node scripts/test-pix-fast.mjs` (8) · `test-pix-screen.mjs` (7) · `test-pix-auto.mjs` (7) · `test-pix-kick.mjs` (5), todos com `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`.
