@@ -56,7 +56,8 @@ export default async function WorkspaceLayout({
   const current = await getWorkspaceBySlug(ws, { allowCollaborator: true, anySection: true })
   if (!current) notFound()
 
-  const access = current.role === 'owner' ? null : await managedAccess(current.id)
+  // Workspace de acesso: o menu é o mesmo para a pessoa e para o ADM (dono) — só o que foi liberado.
+  const access = await managedAccess(current.id)
   const isCollaborator = current.role === 'colaborador'
   const [workspaces, live, clientIndex] = await Promise.all([
     getUserWorkspaces(),
@@ -70,7 +71,7 @@ export default async function WorkspaceLayout({
     <HubShell
       workspace={{ name: current.name, slug: current.slug }}
       role={current.role}
-      sections={access ? allowedSections(access.menus, access.can_edit) : null}
+      sections={access ? allowedSections(access.menus, access.can_edit || current.role === 'owner') : null}
       workspaces={workspaces.map((workspace) => ({ name: workspace.name, slug: workspace.slug, role: workspace.role }))}
       userInitial={initial}
       basePath={`/a/${current.slug}`}

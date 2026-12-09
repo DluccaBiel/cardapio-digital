@@ -50,11 +50,12 @@ export async function getWorkspaceBySlug(
   const list = await getUserWorkspaces()
   const found = list.find((w) => w.slug === slug) ?? null
   if (found && found.role === COLLABORATOR_ROLE && !opts.allowCollaborator) return null
-  // Acesso criado pelo ADM: só as seções liberadas (o dono do workspace é o ADM e vê tudo).
-  if (found && found.role !== 'owner' && !opts.anySection) {
+  // Acesso criado pelo ADM: só as seções liberadas — para todos, inclusive o ADM (dono), que vê o mesmo que a pessoa
+  // (mais Configurações). Workspace comum (sem acesso) não é afetado.
+  if (found && found.role !== COLLABORATOR_ROLE && !opts.anySection) {
     const access = await managedAccess(found.id)
     const section = sectionOf(headers().get('x-uc-path') ?? '')
-    if (access && section && !allowedSections(access.menus, access.can_edit).includes(section)) return null
+    if (access && section && !allowedSections(access.menus, access.can_edit || found.role === 'owner').includes(section)) return null
   }
   return found
 }

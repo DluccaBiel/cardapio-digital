@@ -1,4 +1,7 @@
+import { waitUntil } from '@vercel/functions'
 import { audit } from '../../../../lib/audit'
+import { eventsForNew } from '../../../../lib/leads/meta-crm'
+import { pushLeadToMeta } from '../../../../lib/leads/meta-crm-run'
 import { adLeadSchema, classifyLead, allowedOrigins, brPhone, groupTarget, leadMessage, pickUtm } from '../../../../lib/leads/ad-leads'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { ensureOpen } from '../../../../lib/whatsapp/dispatch'
@@ -107,6 +110,11 @@ export async function POST(req: Request) {
     reason = e instanceof EvolutionError ? e.message.slice(0, 300) : 'Falha ao enviar no grupo.'
   }
   await db.from('ad_leads').update(sent ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: reason }).eq('id', id)
+  // CRM → Meta: só lead novo (repetição em 30 min não conta de novo). Em segundo plano, não atrasa a LP.
+  if (!prev) {
+    const hints = { ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || null, userAgent: req.headers.get('user-agent') }
+    waitUntil(pushLeadToMeta(ws.id, id, eventsForNew(cls.nivel), hints).catch(() => undefined))
+  }
   await audit({ workspaceId: ws.id, actorType: 'system', actorId: null, action: 'ad_lead.received', entityType: 'ad_lead', entityId: id, metadata: { level: cls.nivel, whatsapp: sent } })
   return json(200, { ok: true, whatsapp: sent })
 }

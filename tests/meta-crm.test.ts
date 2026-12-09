@@ -1,0 +1,75 @@
+import { createHash } from 'node:crypto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildEvent, eventsForNew, fbcFrom, normPhone, normText, sendCrmEvents, STAGE_EVENT, type CrmLead } from '../lib/leads/meta-crm'
+
+const sha = (v: string) => createHash('sha256').update(v).digest('hex')
+const lead: CrmLead = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Ana Júlia Souza',
+  phone: '61999998888',
+  city: 'Brasília - DF',
+  level: 'A',
+  score: 7,
+  utm: { utm_source: 'meta', fbclid: 'ABC123' },
+  created_at: '2026-12-07T12:00:00.000Z',
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('CRM → Meta (API de Conversões)', () => {
+  it('normaliza e faz hash dos dados pessoais (nunca em claro)', () => {
+    expect(normPhone('61999998888')).toBe('5561999998888')
+    expect(normPhone('5561999998888')).toBe('5561999998888')
+    expect(normText('Júlia ')).toBe('julia')
+    const ev = buildEvent(lead, 'Lead', new Date('2026-12-07T12:00:05Z'), { ip: '1.2.3.4', userAgent: 'UA' })
+    const ud = ev.user_data as Record<string, unknown>
+    expect(ud.ph).toEqual([sha('5561999998888')])
+    expect(ud.fn).toEqual([sha('ana')])
+    expect(ud.ln).toEqual([sha('souza')])
+    expect(ud.ct).toEqual([sha('brasilia')])
+    expect(ud.fbc).toBe(`fb.1.${Date.parse(lead.created_at)}.ABC123`)
+    expect(ud.client_ip_address).toBe('1.2.3.4')
+    expect(JSON.stringify(ev)).not.toContain('61999998888')
+    expect(JSON.stringify(ev)).not.toContain('Ana')
+    expect(ev).toMatchObject({ action_source: 'system_generated', event_id: `${lead.id}:Lead`, custom_data: { event_source: 'crm', lead_event_source: 'Undercut', lead_level: 'A' } })
+  })
+
+  it('etapas do funil viram eventos; descartado não envia', () => {
+    expect(eventsForNew('A')).toEqual(['Lead', 'Lead qualificado'])
+    expect(eventsForNew('C')).toEqual(['Lead'])
+    expect(STAGE_EVENT.cliente).toBe('Cliente')
+    expect(STAGE_EVENT.descartado).toBeNull()
+    expect(fbcFrom(null, lead.created_at)).toBeNull()
+    expect(fbcFrom({ fbc: 'fb.1.1700000000000.XYZ' }, lead.created_at)).toBe('fb.1.1700000000000.XYZ')
+  })
+
+  it('sem META_CAPI_* não chama a Meta', async () => {
+    vi.stubEnv('META_CAPI_DATASET_ID', '')
+    const f = vi.fn()
+    expect(await sendCrmEvents(lead, ['Lead'], {}, f as unknown as typeof fetch)).toEqual({ ok: 'off' })
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('envia ao dataset com o token no corpo e devolve o erro da Meta sem o token', async () => {
+    vi.stubEnv('META_CAPI_DATASET_ID', '123456789012345')
+    vi.stubEnv('META_CAPI_TOKEN', 'tok_' + 'x'.repeat(40))
+    vi.stubEnv('META_CAPI_TEST_CODE', 'TEST123')
+    const f = vi.fn(async (_url: string, init: RequestInit) => {
+      const b = JSON.parse(String(init.body))
+      expect(b.access_token).toMatch(/^tok_/)
+      expect(b.test_event_code).toBe('TEST123')
+      expect(b.data.map((d: { event_name: string }) => d.event_name)).toEqual(['Lead', 'Lead qualificado'])
+      return new Response(JSON.stringify({ events_received: 2 }), { status: 200 })
+    })
+    const ok = await sendCrmEvents(lead, ['Lead', 'Lead qualificado'], {}, f as unknown as typeof fetch)
+    expect(ok).toEqual({ ok: true, events: ['Lead', 'Lead qualificado'] })
+    expect(String(f.mock.calls[0]![0])).toMatch(/\/123456789012345\/events$/)
+
+    const bad = vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Invalid OAuth access_token=tok_abc', code: 190 } }), { status: 400 }))
+    const r = await sendCrmEvents(lead, ['Cliente'], {}, bad as unknown as typeof fetch)
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toContain('tok_abc')
+  })
+})
