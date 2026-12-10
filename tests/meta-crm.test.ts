@@ -73,3 +73,29 @@ describe('CRM → Meta (API de Conversões)', () => {
     expect(JSON.stringify(r)).not.toContain('tok_abc')
   })
 })
+
+describe('Lead da LP junto com o pixel', () => {
+  const base = { id: 'L1', name: 'Ana Souza', phone: '61999990000', city: 'Brasília', level: 'B' as const, score: 5, page: '/facetas', created_at: new Date().toISOString() }
+  it('com eid vira evento de site com o MESMO id do pixel (a Meta conta uma vez)', async () => {
+    const { buildEvent } = await import('../lib/leads/meta-crm')
+    const e = buildEvent({ ...base, utm: { eid: 'abc12345-ef', cookies: 'sim' } }, 'Lead', new Date(), { userAgent: 'UA' }) as Record<string, unknown>
+    expect(e.event_id).toBe('abc12345-ef')
+    expect(e.action_source).toBe('website')
+    expect(e.event_source_url).toBe('https://undercut-lp.vercel.app/facetas')
+    const q = buildEvent({ ...base, utm: { eid: 'abc12345-ef' } }, 'Reunião marcada') as Record<string, unknown>
+    expect(q.action_source).toBe('system_generated')
+    expect(q.event_id).toBe('L1:Reunião marcada')
+  })
+  it('sem eid (leads antigos) continua como evento do CRM', async () => {
+    const { buildEvent } = await import('../lib/leads/meta-crm')
+    const e = buildEvent({ ...base, utm: {} }, 'Lead') as Record<string, unknown>
+    expect(e.action_source).toBe('system_generated')
+    expect(e.event_id).toBe('L1:Lead')
+  })
+  it('quem recusou os cookies não vai para a Meta', async () => {
+    const { refusedTracking } = await import('../lib/leads/meta-crm')
+    expect(refusedTracking({ cookies: 'nao' })).toBe(true)
+    expect(refusedTracking({ cookies: 'sim' })).toBe(false)
+    expect(refusedTracking(null)).toBe(false)
+  })
+})

@@ -21,6 +21,11 @@
 import { createHash } from 'node:crypto'
 import { graphBase } from '../meta/graph'
 
+const LP_BASE = 'https://undercut-lp.vercel.app'
+
+/** A pessoa recusou os cookies na LP: nada dela vai para a Meta (nem pelo servidor). */
+export const refusedTracking = (utm: Record<string, string> | null) => utm?.cookies === 'nao'
+
 export type CrmStage = 'novo' | 'em_contato' | 'reuniao' | 'cliente' | 'descartado'
 
 export const STAGE_EVENT: Record<CrmStage, string | null> = {
@@ -40,6 +45,7 @@ export type CrmLead = {
   level: 'A' | 'B' | 'C'
   score: number | null
   utm: Record<string, string> | null
+  page?: string | null // caminho da LP (/facetas…), para o event_source_url
   created_at: string
 }
 
@@ -100,12 +106,16 @@ export function buildEvent(lead: CrmLead, eventName: string, now = new Date(), h
   if (hints.ip) user_data.client_ip_address = hints.ip
   if (hints.userAgent) user_data.client_user_agent = hints.userAgent.slice(0, 400)
 
+  // O "Lead" da LP é o MESMO evento que o pixel dispara no cronômetro: mesmo event_id (eid gerado na página)
+  // e action_source website → a Meta junta os dois e conta UM resultado (sem eid = evento do CRM, como antes).
+  const web = eventName === 'Lead' && Boolean(lead.utm?.eid && /^[A-Za-z0-9-]{8,64}$/.test(lead.utm.eid))
   return {
     event_name: eventName,
     event_time: Math.floor(now.getTime() / 1000),
     // mesmo lead + mesma etapa = mesmo id → a Meta descarta repetição (ex.: status mudado e desfeito)
-    event_id: `${lead.id}:${eventName}`,
-    action_source: 'system_generated',
+    event_id: web ? lead.utm!.eid! : `${lead.id}:${eventName}`,
+    action_source: web ? 'website' : 'system_generated',
+    ...(web ? { event_source_url: `${LP_BASE}${(lead.page || '/').slice(0, 60)}` } : {}),
     user_data,
     custom_data: {
       event_source: 'crm',

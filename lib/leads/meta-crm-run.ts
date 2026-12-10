@@ -1,6 +1,6 @@
 import { audit } from '../audit'
 import { createAdminClient } from '../supabaseAdmin'
-import { capiConfig, sendCrmEvents, type ClientHints, type CrmLead } from './meta-crm'
+import { capiConfig, refusedTracking, sendCrmEvents, type ClientHints, type CrmLead } from './meta-crm'
 
 /**
  * Lê o lead com service role (só servidor), manda os eventos para a Meta e registra ok/erro no audit_log
@@ -11,11 +11,12 @@ export async function pushLeadToMeta(workspaceId: string, leadId: string, events
   const db = createAdminClient()
   const { data } = await db
     .from('ad_leads')
-    .select('id, name, phone, city, level, score, utm, created_at')
+    .select('id, name, phone, city, level, score, utm, page, created_at')
     .eq('workspace_id', workspaceId)
     .eq('id', leadId)
     .maybeSingle()
   if (!data) return
+  if (refusedTracking((data as CrmLead).utm)) return // recusou os cookies na LP: respeita a escolha
   const r = await sendCrmEvents(data as CrmLead, events, hints)
   if (r.ok === 'off') return
   await audit({
