@@ -1,5 +1,6 @@
 import { cronAuthorized } from '@/lib/cron/auth'
 import { leadsTick } from '@/lib/leads/queue'
+import { retryUndelivered } from '@/lib/leads/ad-leads-send'
 import { createAdminClient } from '@/lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +23,14 @@ async function handle(req: Request) {
       console.error('[cron/leads] falha no workspace', String(ws).slice(0, 8), e instanceof Error ? e.message : 'erro')
     }
   }
-  return Response.json({ ok: true, leads })
+  // Leads dos anúncios que não chegaram ao grupo: este relógio (Google, a cada 5 min) não depende do PC.
+  let adLeads: { sent: number; failed: number; pending: number } | null = null
+  try {
+    adLeads = await retryUndelivered(db)
+  } catch (e) {
+    console.error('[cron/leads] reenvio de leads falhou', e instanceof Error ? e.message : 'erro')
+  }
+  return Response.json({ ok: true, leads, adLeads })
 }
 
 export const GET = handle

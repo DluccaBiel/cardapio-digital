@@ -1,6 +1,7 @@
 import { cronAuthorized as authorized } from '@/lib/cron/auth'
 import { createAdminClient } from '@/lib/supabaseAdmin'
 import { leadsTick } from '@/lib/leads/queue'
+import { retryUndelivered } from '@/lib/leads/ad-leads-send'
 import { whatsappTick } from '@/lib/whatsapp/dispatch'
 
 export const dynamic = 'force-dynamic'
@@ -37,6 +38,13 @@ async function handle(req: Request) {
       console.error('[cron/whatsapp] falha no workspace', ws.slice(0, 8), e instanceof Error ? e.message : 'erro') // sem dados sensíveis
     }
   }
+  // Leads dos anúncios que não chegaram ao grupo (WhatsApp estava fora): reenvia primeiro, é o mais urgente.
+  let adLeads: { sent: number; failed: number; pending: number } | null = null
+  try {
+    adLeads = await retryUndelivered(db)
+  } catch (e) {
+    console.error('[cron/whatsapp] reenvio de leads falhou', e instanceof Error ? e.message : 'erro')
+  }
   // Prospecção: uma ficha de lead por vez (janela/limite/intervalo ficam em leadsTick).
   const leads: Record<string, { sent: number; sourced: number; note: string | null }> = {}
   const { data: prospecting } = await db.from('sdr_settings').select('workspace_id').eq('radar_enabled', true)
@@ -48,7 +56,7 @@ async function handle(req: Request) {
       console.error('[cron/leads] falha no workspace', String(ws).slice(0, 8), e instanceof Error ? e.message : 'erro')
     }
   }
-  return Response.json({ ok: true, workspaces: ids.length, results, leads })
+  return Response.json({ ok: true, workspaces: ids.length, results, leads, adLeads })
 }
 
 export const GET = handle

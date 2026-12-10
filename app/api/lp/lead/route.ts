@@ -2,10 +2,9 @@ import { waitUntil } from '@vercel/functions'
 import { audit } from '../../../../lib/audit'
 import { eventsForNew } from '../../../../lib/leads/meta-crm'
 import { pushLeadToMeta } from '../../../../lib/leads/meta-crm-run'
-import { adLeadSchema, classifyLead, allowedOrigins, brPhone, groupTarget, leadMessage, pickUtm } from '../../../../lib/leads/ad-leads'
+import { adLeadSchema, classifyLead, allowedOrigins, brPhone, pickUtm } from '../../../../lib/leads/ad-leads'
+import { deliverLead } from '../../../../lib/leads/ad-leads-send'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
-import { ensureOpen } from '../../../../lib/whatsapp/dispatch'
-import { EvolutionError, instanceName, inviteInfo, sendText } from '../../../../lib/whatsapp/evolution'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -24,8 +23,6 @@ export async function OPTIONS(req: Request) {
   const h = cors(req.headers.get('origin'))
   return new Response(null, { status: h ? 204 : 403, headers: h ?? {} })
 }
-
-let groupJid: string | null = null // cache do JID resolvido pelo convite
 
 export async function POST(req: Request) {
   const h = cors(req.headers.get('origin'))
@@ -95,20 +92,9 @@ export async function POST(req: Request) {
     id = ins.id
   }
 
-  let sent = false
-  let reason: string | null = null
-  try {
-    const target = groupTarget(process.env.LP_LEADS_GROUP)
-    if (!target) throw new EvolutionError('Grupo da equipe não configurado (LP_LEADS_GROUP).')
-    const inst = instanceName(ws.id)
-    if (!(await ensureOpen(inst))) throw new EvolutionError('WhatsApp desconectado (Relatórios → Conexões).')
-    if ('jid' in target) groupJid = target.jid
-    else if (!groupJid) groupJid = (await inviteInfo(inst, target.invite)).jid
-    await sendText(inst, groupJid, leadMessage(l, phone, new Date(), Boolean(prev)))
-    sent = true
-  } catch (e) {
-    reason = e instanceof EvolutionError ? e.message.slice(0, 300) : 'Falha ao enviar no grupo.'
-  }
+  // Se o WhatsApp estiver fora, o lead fica guardado com o motivo e o relógio reenvia (retryUndelivered).
+  const reason = await deliverLead(ws.id, l, phone, new Date(), Boolean(prev))
+  const sent = reason === null
   await db.from('ad_leads').update(sent ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: reason }).eq('id', id)
   // CRM → Meta: só lead novo (repetição em 30 min não conta de novo). Em segundo plano, não atrasa a LP.
   if (!prev) {
