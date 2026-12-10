@@ -3,7 +3,7 @@ import { audit } from '../../../../lib/audit'
 import { eventsForNew } from '../../../../lib/leads/meta-crm'
 import { pushLeadToMeta } from '../../../../lib/leads/meta-crm-run'
 import { adLeadSchema, classifyLead, allowedOrigins, brPhone, pickUtm } from '../../../../lib/leads/ad-leads'
-import { deliverLead } from '../../../../lib/leads/ad-leads-send'
+import { deliverLead, emailLead, EMAILED } from '../../../../lib/leads/ad-leads-send'
 import { createAdminClient } from '../../../../lib/supabaseAdmin'
 
 export const dynamic = 'force-dynamic'
@@ -95,12 +95,14 @@ export async function POST(req: Request) {
   // Se o WhatsApp estiver fora, o lead fica guardado com o motivo e o relógio reenvia (retryUndelivered).
   const reason = await deliverLead(ws.id, l, phone, new Date(), Boolean(prev))
   const sent = reason === null
-  await db.from('ad_leads').update(sent ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: reason }).eq('id', id)
+  // Plano B: o grupo falhou → e-mail na hora para o dono + equipe (ninguém fica sem ser avisado).
+  const mailed = sent ? false : await emailLead(l, phone, new Date(), reason!)
+  await db.from('ad_leads').update(sent ? { notified_at: new Date().toISOString(), notify_error: null } : { notify_error: reason!.slice(0, 280) + (mailed ? EMAILED : '') }).eq('id', id)
   // CRM → Meta: só lead novo (repetição em 30 min não conta de novo). Em segundo plano, não atrasa a LP.
   if (!prev) {
     const hints = { ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0]!.trim() || null, userAgent: req.headers.get('user-agent') }
     waitUntil(pushLeadToMeta(ws.id, id, eventsForNew(cls.nivel), hints).catch(() => undefined))
   }
-  await audit({ workspaceId: ws.id, actorType: 'system', actorId: null, action: 'ad_lead.received', entityType: 'ad_lead', entityId: id, metadata: { level: cls.nivel, whatsapp: sent } })
-  return json(200, { ok: true, whatsapp: sent })
+  await audit({ workspaceId: ws.id, actorType: 'system', actorId: null, action: 'ad_lead.received', entityType: 'ad_lead', entityId: id, metadata: { level: cls.nivel, whatsapp: sent, email: mailed } })
+  return json(200, { ok: true, whatsapp: sent, email: mailed })
 }

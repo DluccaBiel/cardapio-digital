@@ -12,7 +12,18 @@ vi.mock('../lib/whatsapp/evolution', async (orig) => ({
   },
 }))
 
-import { retryUndelivered } from '../lib/leads/ad-leads-send'
+// Ponte do Gmail falsa: guarda os e-mails do plano B.
+const mails: { subject: string; text: string }[] = []
+let mailOk = true
+vi.mock('../lib/leads/queue', () => ({
+  sendTeamMail: async (subject: string, _html: string, text: string) => {
+    if (!mailOk) return { ok: false, error: 'fora' }
+    mails.push({ subject, text })
+    return { ok: true }
+  },
+}))
+
+import { EMAILED, emailLead, retryUndelivered } from '../lib/leads/ad-leads-send'
 
 type Lead = Record<string, unknown> & { id: string }
 let leads: Lead[] = []
@@ -64,7 +75,9 @@ const lead = (id: string, over: Partial<Lead> = {}): Lead => ({
 
 beforeEach(() => {
   open = true
+  mailOk = true
   sent.length = 0
+  mails.length = 0
   process.env.LP_LEADS_WORKSPACE = 'undercut'
   process.env.LP_LEADS_GROUP = 'https://chat.whatsapp.com/AbCdEfGhIjKlMnOp'
 })
@@ -103,5 +116,33 @@ describe('reenvio dos leads que não chegaram ao grupo', () => {
   it('ignora leads com mais de 48 h', async () => {
     leads = [lead('a', { created_at: new Date(Date.now() - 49 * 3600_000).toISOString() })]
     expect((await retryUndelivered(fakeDb())).sent).toBe(0)
+  })
+  it('plano B: com o WhatsApp fora, manda e-mail uma vez só e marca no lead', async () => {
+    open = false
+    leads = [lead('a')]
+    await retryUndelivered(fakeDb())
+    expect(mails).toHaveLength(1)
+    expect(mails[0]!.subject).toContain('chame agora')
+    expect(mails[0]!.text).toContain('NÃO chegou ao grupo')
+    expect(String(leads[0]!.notify_error).endsWith(EMAILED)).toBe(true)
+    await retryUndelivered(fakeDb())
+    expect(mails).toHaveLength(1) // não repete o e-mail
+  })
+
+  it('plano B: e-mail falhou na chegada → tenta de novo na próxima volta', async () => {
+    open = false
+    mailOk = false
+    leads = [lead('a')]
+    await retryUndelivered(fakeDb())
+    expect(mails).toHaveLength(0)
+    mailOk = true
+    await retryUndelivered(fakeDb())
+    expect(mails).toHaveLength(1)
+  })
+
+  it('e-mail do plano B tem a ficha e o botão do WhatsApp', async () => {
+    const ok = await emailLead({ nome: 'Ana Souza', telefone: '61999990000', clinica: 'Sorriso', cidade: 'Brasília', procedimento: 'Facetas', faturamento: 'Até R$ 20 mil', verba: 'Até R$ 1 mil', prazo: 'Agora', pagina: '/facetas', origem: {}, site: '' }, '61999990000', new Date(), 'WhatsApp desconectado')
+    expect(ok).toBe(true)
+    expect(mails[0]!.text).toContain('wa.me/5561999990000')
   })
 })

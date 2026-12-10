@@ -10,9 +10,41 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ensureOpen } from '../whatsapp/dispatch'
 import { EvolutionError, instanceName, inviteInfo, sendText } from '../whatsapp/evolution'
-import { type AdLeadInput, groupTarget, leadMessage } from './ad-leads'
+import { type AdLeadInput, classifyLead, groupTarget, leadMessage } from './ad-leads'
+import { sendTeamMail } from './queue'
 
 let groupJid: string | null = null // cache do JID resolvido pelo convite
+
+/** Marca no notify_error de que o plano B (e-mail) já saiu — sem migration, e o reenvio não repete o e-mail. */
+export const EMAILED = ' · E-mail enviado'
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+/**
+ * PLANO B: a ficha não foi para o grupo (WhatsApp fora) → e-mail na hora para o dono + equipe fixa
+ * (ponte do Gmail, LEADS_MAIL_URL), com a ficha completa e o botão para chamar no WhatsApp.
+ * Devolve true se o e-mail saiu. O reenvio ao grupo continua pelos relógios.
+ */
+export async function emailLead(l: AdLeadInput, phone: string, when: Date, reason: string): Promise<boolean> {
+  const c = classifyLead(l)
+  const ficha = leadMessage(l, phone, when).replace(/\*/g, '')
+  const wa = `https://wa.me/55${phone}?text=${encodeURIComponent(`Oi, ${l.nome.split(' ')[0]}! Aqui é da UNDERCUT. Recebemos seu diagnóstico${l.clinica ? ` da ${l.clinica}` : ''}.`)}`
+  const subject = `🚨 LEAD ${c.nivel} — chame agora: ${l.nome}${l.clinica ? ` (${l.clinica})` : ''}`.slice(0, 190)
+  const aviso = `A ficha NÃO chegou ao grupo do WhatsApp (${reason}). Ninguém foi avisado por lá: chame este lead agora.`
+  const linhas = ficha
+    .split('\n')
+    .filter((x) => !/^⏱️/.test(x))
+    .map((x) => (x ? `<div>${esc(x)}</div>` : '<div style="height:8px"></div>'))
+    .join('')
+  const html =
+    `<div style="font-family:Arial,sans-serif;font-size:15px;color:#111;max-width:560px">` +
+    `<div style="background:#B5121B;color:#fff;padding:12px 14px;border-radius:6px;font-weight:bold">${esc(aviso)}</div>` +
+    `<div style="padding:14px 2px;line-height:1.5">${linhas}</div>` +
+    `<a href="${esc(wa)}" style="display:inline-block;background:#25D366;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:bold">Chamar no WhatsApp agora</a>` +
+    `<p style="color:#666;font-size:12px;margin-top:16px">Plano B automático do Undercut. O lead está em Prospecção → Leads dos anúncios, e a ficha vai para o grupo assim que o WhatsApp voltar.</p></div>`
+  const r = await sendTeamMail(subject, html, `${aviso}\n\n${ficha}\n\nChamar: ${wa}`)
+  return r.ok
+}
 
 /** Manda a ficha no grupo. Devolve null se entregou, ou o motivo (sem dados pessoais). */
 export async function deliverLead(workspaceId: string, l: AdLeadInput, phone: string, when: Date, repeat: boolean, note = ''): Promise<string | null> {
@@ -95,10 +127,13 @@ export async function retryUndelivered(db: SupabaseClient, max = 5): Promise<{ s
       origem: r.utm ?? {},
       site: '',
     }
-    const reason = await deliverLead(ws.id as string, l, r.phone, new Date(r.created_at), false, '⚠️ Reenvio: o WhatsApp estava fora quando este lead chegou. Chame agora.')
+    const when = new Date(r.created_at)
+    const reason = await deliverLead(ws.id as string, l, r.phone, when, false, '⚠️ Reenvio: o WhatsApp estava fora quando este lead chegou. Chame agora.')
+    // Plano B: se o e-mail ainda não saiu (falhou na chegada), tenta de novo agora — uma vez só por lead.
+    const mailed = reason ? r.notify_error!.endsWith(EMAILED) || (await emailLead(l, r.phone, when, reason)) : false
     await db
       .from('ad_leads')
-      .update(reason ? { notify_error: reason } : { notified_at: new Date().toISOString(), notify_error: null })
+      .update(reason ? { notify_error: (reason.slice(0, 280) + (mailed ? EMAILED : '')) } : { notified_at: new Date().toISOString(), notify_error: null })
       .eq('id', r.id)
     if (reason) {
       failed++

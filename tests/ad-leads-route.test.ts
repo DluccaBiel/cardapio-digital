@@ -30,6 +30,8 @@ function table(name: string) {
 }
 
 vi.mock('../lib/supabaseAdmin', () => ({ createAdminClient: () => ({ from: (n: string) => table(n) }) }))
+const mails: string[] = []
+vi.mock('../lib/leads/queue', () => ({ sendTeamMail: async (subject: string) => (mails.push(subject), { ok: true }) }))
 vi.mock('../lib/audit', () => ({ audit: async () => undefined }))
 vi.mock('../lib/whatsapp/dispatch', () => ({ ensureOpen: async () => open }))
 vi.mock('../lib/whatsapp/evolution', async (orig) => ({
@@ -58,7 +60,7 @@ describe('POST /api/lp/lead', () => {
   })
   it('guarda o lead e manda a ficha no grupo do convite', async () => {
     const r = await POST(req(lead))
-    expect(await r.json()).toEqual({ ok: true, whatsapp: true })
+    expect(await r.json()).toEqual({ ok: true, whatsapp: true, email: false })
     expect(r.headers.get('access-control-allow-origin')).toBe(ORIGIN)
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ workspace_id: 'ws-1', phone: '61999991234', level: 'A', score: 7, budget: 'R$ 1 a 3 mil', utm: { utm_source: 'meta' } })
@@ -78,9 +80,11 @@ describe('POST /api/lp/lead', () => {
   it('WhatsApp fora do ar: guarda e anota o motivo', async () => {
     open = false
     const r = await POST(req(lead))
-    expect(await r.json()).toEqual({ ok: true, whatsapp: false })
+    expect(await r.json()).toEqual({ ok: true, whatsapp: false, email: true })
     expect(rows[0].notified_at).toBeNull()
     expect(rows[0].notify_error).toContain('desconectado')
+    expect(rows[0].notify_error).toContain('E-mail enviado')
+    expect(mails.at(-1)).toContain('chame agora')
   })
   it('robô (isca preenchida) e dados ruins não gravam', async () => {
     expect((await (await POST(req({ ...lead, site: 'http://spam' }))).json()).ok).toBe(true)

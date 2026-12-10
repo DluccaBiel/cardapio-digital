@@ -111,6 +111,9 @@ export async function leadRecipients(): Promise<{ ok: true; emails: string[] } |
 /** Uma ficha, um e-mail por pessoa (cada um com os próprios botões). */
 export const sendLeadMails = (subject: string, messages: PersonalMail[]) => callMailBridge({ subject, messages })
 
+/** Um e-mail para o dono + equipe fixa (mesma ficha para todos). Plano B dos leads dos anúncios. */
+export const sendTeamMail = (subject: string, html: string, text: string) => callMailBridge({ subject, html, text })
+
 /** Ponte do Apps Script (LEADS_MAIL_URL + LEADS_MAIL_TOKEN). */
 async function callMailBridge(payload: Record<string, unknown>): Promise<MailResult> {
   const url = process.env.LEADS_MAIL_URL?.trim()
