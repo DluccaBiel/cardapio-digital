@@ -38,7 +38,7 @@ describe('CRM → Meta (API de Conversões)', () => {
 
   it('etapas do funil viram eventos; descartado não envia', () => {
     expect(eventsForNew('A')).toEqual(['Lead', 'Lead qualificado'])
-    expect(eventsForNew('C')).toEqual(['Lead'])
+    expect(eventsForNew('C')).toEqual(['Lead', 'Lead qualificado'])
     expect(STAGE_EVENT.cliente).toBe('Cliente')
     expect(STAGE_EVENT.descartado).toBeNull()
     expect(fbcFrom(null, lead.created_at)).toBeNull()
@@ -85,6 +85,10 @@ describe('Lead da LP junto com o pixel', () => {
     const q = buildEvent({ ...base, utm: { eid: 'abc12345-ef' } }, 'Reunião marcada') as Record<string, unknown>
     expect(q.action_source).toBe('system_generated')
     expect(q.event_id).toBe('L1:Reunião marcada')
+    const lq = buildEvent({ ...base, utm: { eid: 'abc12345-ef' } }, 'Lead qualificado') as Record<string, unknown>
+    expect(lq.event_name).toBe('LeadQualificado')
+    expect(lq.event_id).toBe('abc12345-ef:LeadQualificado')
+    expect(lq.action_source).toBe('website')
   })
   it('sem eid (leads antigos) continua como evento do CRM', async () => {
     const { buildEvent } = await import('../lib/leads/meta-crm')

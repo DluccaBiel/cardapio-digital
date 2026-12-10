@@ -36,6 +36,8 @@ export const STAGE_EVENT: Record<CrmStage, string | null> = {
   descartado: null,
 }
 export const QUALIFIED_EVENT = 'Lead qualificado'
+/** Nome do mesmo evento no pixel da LP (para a Meta juntar navegador + servidor). */
+export const PIXEL_QUALIFIED = 'LeadQualificado'
 
 export type CrmLead = {
   id: string
@@ -108,12 +110,13 @@ export function buildEvent(lead: CrmLead, eventName: string, now = new Date(), h
 
   // O "Lead" da LP é o MESMO evento que o pixel dispara no cronômetro: mesmo event_id (eid gerado na página)
   // e action_source website → a Meta junta os dois e conta UM resultado (sem eid = evento do CRM, como antes).
-  const web = eventName === 'Lead' && Boolean(lead.utm?.eid && /^[A-Za-z0-9-]{8,64}$/.test(lead.utm.eid))
+  // O "Lead qualificado" da LP também sai do cronômetro: no pixel é LeadQualificado com eventID <eid>:LeadQualificado.
+  const web = (eventName === 'Lead' || eventName === QUALIFIED_EVENT) && Boolean(lead.utm?.eid && /^[A-Za-z0-9-]{8,64}$/.test(lead.utm.eid))
   return {
-    event_name: eventName,
+    event_name: web && eventName === QUALIFIED_EVENT ? PIXEL_QUALIFIED : eventName,
     event_time: Math.floor(now.getTime() / 1000),
     // mesmo lead + mesma etapa = mesmo id → a Meta descarta repetição (ex.: status mudado e desfeito)
-    event_id: web ? lead.utm!.eid! : `${lead.id}:${eventName}`,
+    event_id: web ? (eventName === QUALIFIED_EVENT ? `${lead.utm!.eid!}:${PIXEL_QUALIFIED}` : lead.utm!.eid!) : `${lead.id}:${eventName}`,
     action_source: web ? 'website' : 'system_generated',
     ...(web ? { event_source_url: `${LP_BASE}${(lead.page || '/').slice(0, 60)}` } : {}),
     user_data,
@@ -157,6 +160,7 @@ export async function sendCrmEvents(lead: CrmLead, eventNames: string[], hints: 
 }
 
 /** Eventos de um lead que acabou de chegar. */
-export function eventsForNew(level: CrmLead['level']): string[] {
-  return level === 'A' ? ['Lead', QUALIFIED_EVENT] : ['Lead']
+export function eventsForNew(_level: CrmLead['level']): string[] {
+  // Decidido em 10/12/2026: todo lead que chega ao cronômetro é "qualificado" (não só o A).
+  return ['Lead', QUALIFIED_EVENT]
 }
