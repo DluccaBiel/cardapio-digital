@@ -43,8 +43,13 @@ if (Test-Path $zz) { $m = [regex]::Match((Get-Content $zz -Raw), "UNDERCUT_TICK_
 function Test-Docker { docker info --format '{{.ServerVersion}}' *> $null; return ($LASTEXITCODE -eq 0) }
 function Start-DockerDesktop {
   if (Test-Docker) { return $true }
-  $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-  if (-not (Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue) -and (Test-Path $exe)) { Write-Log 'Docker desligado: abrindo o Docker Desktop.'; Start-Process $exe }
+  # O instalador novo do Docker Desktop vai para a pasta do usuário; o antigo, para Program Files.
+  $exe = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'),
+    (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe')
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $exe) { Write-Log 'Não achei o Docker Desktop instalado.'; return $false }
+  if (-not (Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue)) { Write-Log 'Docker desligado: abrindo o Docker Desktop.'; Start-Process $exe }
   for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Seconds 5; if (Test-Docker) { Write-Log 'Docker pronto.'; return $true } }
   Write-Log 'Docker não ficou pronto em 5 min.'
   return $false

@@ -55,3 +55,15 @@ describe('leads dos anúncios', () => {
     expect(leadMessage(adLeadSchema.parse({ ...base, verba: 'Não tenho verba agora' }), '61999991234')).toContain('Chame em até 1 minuto')
   })
 })
+
+describe('códigos de clique longos', () => {
+  it('não corta fbclid/fbc (a Meta precisa do código inteiro para ligar o lead ao anúncio)', async () => {
+    const { pickUtm, adLeadSchema } = await import('../lib/leads/ad-leads')
+    const long = 'IwZXh0bgNhZW0BMABhZGlkAasd' + 'x'.repeat(300)
+    const o = pickUtm({ fbclid: long, fbc: `fb.1.1796900000000.${long}`, utm_campaign: 'c'.repeat(300) })
+    expect(o.fbclid).toBe(long)
+    expect(o.fbc!.endsWith(long)).toBe(true)
+    expect(o.utm_campaign!.length).toBe(200)
+    expect(adLeadSchema.safeParse({ nome: 'Ana', telefone: '61999990000', origem: { fbclid: long } }).success).toBe(true)
+  })
+})

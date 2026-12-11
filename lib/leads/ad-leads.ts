@@ -21,7 +21,8 @@ export const adLeadSchema = z.object({
   prazo: txt(60).optional().default(''),
   nivel: z.string().max(20).optional(), // o navegador manda, mas a classe é recalculada aqui (classifyLead)
   pagina: txt(60).optional().default('/'),
-  origem: z.record(z.string().max(40), z.string().max(200)).optional().default({}),
+  // Códigos de clique (fbclid/fbc) da Meta passam de 200 caracteres: cortados, a Meta não liga o lead ao anúncio.
+  origem: z.record(z.string().max(40), z.string().max(1000)).optional().default({}),
   site: z.string().max(200).optional().default(''), // isca para robôs: precisa vir vazia
 })
 export type AdLeadInput = z.infer<typeof adLeadSchema>
@@ -62,9 +63,11 @@ export function brPhone(v: string): string | null {
   return d.length === 10 || d.length === 11 ? d : null
 }
 
+const CLICK_IDS = new Set<string>(['fbclid', 'gclid', 'fbc', 'fbp'])
+
 export function pickUtm(o: Record<string, string>): Record<string, string> {
   const r: Record<string, string> = {}
-  for (const k of UTM_KEYS) if (o[k]) r[k] = o[k]!.slice(0, 200)
+  for (const k of UTM_KEYS) if (o[k]) r[k] = o[k]!.slice(0, CLICK_IDS.has(k) ? 1000 : 200)
   return r
 }
 
