@@ -99,7 +99,7 @@ try {
   log(/Cliente D:/.test(r1) && !/não devolveu código nem tela/.test(r1), 'conta sem código não para: segue a tela sozinha')
   log(maxParallel >= 2, `telas em paralelo (até ${maxParallel} ao mesmo tempo)`)
   const routes = await sw.evaluate(async () => (await chrome.storage.local.get('routes')).routes || {})
-  log(routes[D] === 'screen' && routes[D2] === 'screen', 'lembra que essas contas geram pela tela')
+  log(typeof routes[D] === 'number' && typeof routes[D2] === 'number', 'lembra que essas contas geram pela tela')
 
   // 3) Próxima vez: vai direto para a tela, sem pedir à Meta pelo caminho direto
   await wait(6000)

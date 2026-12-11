@@ -11,6 +11,7 @@
     if (!job) await new Promise((ok) => setTimeout(ok, 500))
   }
   if (!job) return
+  window.__ucScreenJob = true // o gen.js não guarda de novo o mesmo Pix
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
   const money = (s) => Number(String(s).replace(/[^\d.,]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
   const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -68,7 +69,14 @@
   if (on.length !== 1 || on[0] !== pr) return done('não consegui deixar SÓ o PIX marcado. Nada foi gerado.')
 
   // 4) Confere o valor total antes de avançar
-  const total = await until(() => { const m = /Valor total\s*R\$\s?([\d.]+,\d{2})/i.exec((dlg.isConnected ? dlg : dialog() || dlg).innerText.replace(/\s+/g, ' ')); return m ? money(m[1]) : null }, 8000)
+  // Algumas contas não mostram a linha "Valor total" (sem taxa): aí vale o valor que ficou no campo.
+  const total = await until(() => {
+    const box = dlg.isConnected ? dlg : dialog() || dlg
+    const m = /Valor total\s*R\$\s?([\d.]+,\d{2})/i.exec(box.innerText.replace(/\s+/g, ' '))
+    if (m) return money(m[1])
+    const f = field()
+    return f && f.isConnected && /\d/.test(f.value) && !/Valor total/i.test(box.innerText) ? money(f.value) : null
+  }, 8000)
   if (total == null) {
     const t = dlg.isConnected ? dlg.innerText.replace(/\s+/g, ' ') : '(janela trocada)'
     const i = t.search(/Valor total/i)
@@ -84,19 +92,29 @@
   window.addEventListener('message', (e) => {
     if (e.source !== window || e.data?.source !== 'uc-pix-hook') return
     if (e.data.third) third = e.data.third
-    if (e.data.seen) seen = true
+    if (e.data.seen) seen = e.data.seen
   })
+  // Depois do "Avançar" a Meta pode criar o Pix: o background espera mais e não repete logo.
+  await chrome.runtime.sendMessage({ type: 'screenStep', step: 'avancou' }).catch(() => undefined)
   // A Meta pode abrir a janela do Pix sozinha logo depois do "Avançar" (visto em 04/12/2026) ou pedir "Abrir PIX".
   window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin)
   await wait(300) // o aviso chega à página de forma assíncrona: só clica depois
   next[0].click()
   const open = await until(() => seen || third || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 75_000)
-  if (!open) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('a Meta não mostrou o Pix depois de "Avançar". Confira a conta no Gerenciador.') }
-  if (seen) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('Pix gerado pela tela; guardando…') }
+  if (!open) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('a Meta não mostrou o Pix depois de "Avançar". Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.') }
+  if (seen) {
+    window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
+    // Guarda AQUI, para a conta e o valor deste pedido, antes de a janela fechar.
+    if (!seen.code || !/^000201/.test(seen.code)) return done('a Meta gerou o Pix mas não devolveu o código. Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.')
+    if (seen.payer && seen.payer !== String(job.account_id)) return done('a Meta devolveu outra conta. Nada foi guardado.')
+    if (seen.cents != null && seen.cents !== Math.round(job.amount * 100)) return done('a Meta devolveu outro valor. Nada foi guardado.')
+    const r = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: String(job.account_id), amount: job.amount, code: seen.code, expires_at: seen.expires } }).catch(() => null)
+    return done(r?.ok ? `Pix de ${brl(job.amount)} guardado ✓` : `Pix gerado, mas o Undercut não guardou: ${r?.message || 'sem resposta'}. Pode ter gerado um Pix.`)
+  }
   if (!third) { window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin); await wait(300); open.click() }
   const url = await until(() => third, 30_000)
   window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
   if (!url) return done('"Abrir PIX" não abriu a tela do Pix. Confira a conta no Gerenciador.')
-  const r = await chrome.runtime.sendMessage({ type: 'openThird', url, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name })
+  const r = await chrome.runtime.sendMessage({ type: 'openThird', url, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name })
   return done(r?.ok ? 'abrindo a segunda tela do Pix para ler o código…' : (r?.message || 'não consegui abrir a segunda tela.'))
 })()

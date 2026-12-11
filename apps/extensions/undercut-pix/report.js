@@ -7,7 +7,7 @@ function pixReport({ version, recipe, learn, run, log, auto = true, autoLast, pi
   out.push(`COLETA AUTOMÁTICA: ${auto ? 'ligada' : 'desligada'}`)
   out.push(pixTemplate ? `Pedido da Meta aprendido: ${hide(pixTemplate.name)} · doc ${String(pixTemplate.docId).replace(/\D/g, '')}` : 'Pedido da Meta: usando o padrão (ainda não reaprendeu pela tela)')
   out.push(`Pedidos esperando nova tentativa: ${Object.keys(tried || {}).length}`)
-  out.push(`Contas que geram pela tela (dLocal): ${Object.values(routes || {}).filter((r) => r === 'screen').length}`)
+  out.push(`Contas que geram pela tela (dLocal): ${Object.values(routes || {}).filter((r) => typeof r === 'number' && Date.now() - r < 864e5).length}`)
   if (autoLast) out.push(`Última coleta ${new Date(autoLast.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}:`, ...autoLast.lines.map((l) => `- ${String(l).replace(/000201\S*/g, '[pix]').replace(/\d{6,}/g, '#')}`))
   out.push('')
   if (recipe) out.push(`Passos de tela (modo antigo): ${recipe.steps.length}. Começa em: ${url(recipe.startUrl)}`, ...recipe.steps.map(step), '(o último passo é sempre seu)')
