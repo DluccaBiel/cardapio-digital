@@ -24,7 +24,7 @@
       const { pixTemplate } = await chrome.storage.local.get('pixTemplate')
       const done = (e) => { if (e.source === window && e.data?.source === 'uc-pix-result' && e.data.id === id) { window.removeEventListener('message', done); ok(e.data) } }
       window.addEventListener('message', done)
-      setTimeout(() => { window.removeEventListener('message', done); ok({ ok: false, error: 'A Meta demorou demais.' }) }, 30_000)
+      setTimeout(() => { window.removeEventListener('message', done); ok({ ok: false, error: 'A Meta demorou demais para responder. Pode ter gerado um Pix: confira em Pagamentos antes de gerar de novo.' }) }, 30_000)
       window.postMessage({ source: 'uc-pix-run', id, account: item.account_id, amount: item.amount, template: pixTemplate || DEFAULT_TEMPLATE }, location.origin)
     })
   }
@@ -41,7 +41,7 @@
       return { line: res.ok ? `${item.client_name}: Pix de ${brl(item.amount)} guardado ✓` : `${item.client_name}: ${res.message}` }
     }
     if (r.link) {
-      const res = await chrome.runtime.sendMessage({ type: 'openPix', url: r.link, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name })
+      const res = await chrome.runtime.sendMessage({ type: 'openPix', url: r.link, id: item.id, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name })
       return { line: res.ok ? `${item.client_name}: a Meta abriu a tela da EBANX. Lendo o código…` : `${item.client_name}: ${res.message}` }
     }
     // Sem código e sem tela da EBANX (visto em Alva/Pingo, 09/12/2026): essa conta usa a segunda tela (dLocal).
@@ -72,6 +72,7 @@
 
   // Pix gerado pela tela (por você ou pelo screen.js): pega o código da resposta da Meta e guarda se houver pedido igual.
   async function onSeen(s) {
+    if (window.__ucScreenJob) return // a geração pela tela (screen.js) já guarda com a conta e o valor do pedido
     if (!s.code || !s.code.startsWith('000201') || !crcOk(s.code) || !s.payer || s.cents == null) return
     const r = await chrome.runtime.sendMessage({ type: 'queue' })
     const item = r?.ok ? r.items.find((i) => String(i.account_id) === s.payer && Math.round(i.amount * 100) === s.cents) : null

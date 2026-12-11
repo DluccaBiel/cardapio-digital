@@ -43,3 +43,13 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 - **Nova tentativa**: `retryAt` por pedido — 3 min quando nada foi gerado, 15 min quando algo pode ter sido gerado.
 - Espera depois de "Avançar": 75 s (era 45 s).
 - Testes: `node scripts/test-pix-fast.mjs` (8) · `test-pix-screen.mjs` (7) · `test-pix-auto.mjs` (7) · `test-pix-kick.mjs` (5), todos com `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`.
+
+## v0.12.0 (11/12/2026) — Pix gerado nunca se perde
+
+- **Tela (dLocal/EBANX)**: o Pix visto depois do "Avançar" é guardado pela própria tela (`screen.js`), com a conta e o valor do pedido, ANTES de a janela fechar (antes dependia do `gen.js` buscar a fila de novo — a janela fechava em 4 s e o código se perdia).
+- **Nunca fecha no meio**: depois do "Avançar" (`screenStep`), a janela espera mais 2 min (antes cortava em 2 min no total, às vezes com a Meta ainda gerando).
+- **Sem Pix repetido**: tudo que pode ter criado um Pix ("Avançar" sem resposta, Meta demorou, segunda tela sem código) só é tentado de novo depois de 1 h, com aviso "Pode ter gerado um Pix" na tela do Undercut. Antes repetia em 3 min e gerava outro.
+- **EBANX/dLocal sem código**: avisa o Undercut e fecha a janela (antes ficava só na página).
+- Janela que a Meta abre direto na EBANX/dLocal também é seguida (antes era engolida).
+- Conta sem a linha "Valor total" (algumas dLocal): confere pelo valor do campo.
+- Rota "pela tela" vale 1 dia; depois tenta o pedido direto de novo.

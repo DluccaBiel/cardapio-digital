@@ -22,10 +22,12 @@
   // Nada é guardado aqui: o endereço vai direto para a extensão, que confere o domínio antes de abrir.
   let popupMode = false
   const THIRD = /^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
+  const PAYPAGE = /^https:\/\/([a-z0-9-]+\.)*ebanx\.com\/|^https:\/\/facebook\.dlocal\.com\//
   const realOpen = window.open
   window.open = function (u, ...rest) {
     if (!popupMode) return realOpen.call(this, u, ...rest)
-    const seen = (x) => { try { const href = new URL(String(x), location.href).href; if (THIRD.test(href)) { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: href }, location.origin) } } catch { /* ignora */ } }
+    // Endereço da segunda tela (Meta) ou da própria EBANX/dLocal: vai para a extensão. Qualquer outro abre de verdade.
+    const seen = (x) => { try { const href = new URL(String(x), location.href).href; if (THIRD.test(href) || PAYPAGE.test(href)) { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: href }, location.origin) } else if (!/^about:/.test(href)) realOpen.call(window, href) } catch { /* ignora */ } }
     if (u) seen(u)
     const loc = { assign: seen, replace: seen, toString: () => 'about:blank' }
     Object.defineProperty(loc, 'href', { get: () => 'about:blank', set: seen })

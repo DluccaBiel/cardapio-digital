@@ -28,7 +28,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       if (u.protocol !== 'https:' || !/(^|\.)ebanx\.com$/.test(u.hostname)) return { ok: false, message: 'A Meta mandou para um site que não é a EBANX. Não abri.' }
       const tab = await chrome.tabs.create({ url: u.href, active: false })
-      await edit('pending', (p) => { p[tab.id] = { account_id: msg.account_id, amount: msg.amount, client_name: msg.client_name, at: Date.now(), close: true } })
+      await edit('pending', (p) => { p[tab.id] = { id: msg.id, account_id: msg.account_id, amount: msg.amount, client_name: msg.client_name, at: Date.now(), close: true } })
       return { ok: true }
     })().then(reply)
     return true
@@ -44,8 +44,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'pendingDone') {
     ;(async () => {
       const mine = await edit('pending', (p) => { const m = sender.tab && p[sender.tab.id]; if (sender.tab) delete p[sender.tab.id]; return m })
-      if (mine?.close) setTimeout(() => (mine.win ? chrome.windows.remove(mine.win) : chrome.tabs.remove(sender.tab.id)).catch(() => undefined), 4000) // aba aberta pela coleta automática
+      if (mine?.close) setTimeout(() => (mine.win ? chrome.windows.remove(mine.win) : chrome.tabs.remove(sender.tab.id)).catch(() => undefined), msg.keep || 4000) // aba aberta pela coleta automática
       if (mine && msg.line) await chrome.storage.local.set({ screenLast: { at: Date.now(), line: `${mine.client_name}: ${msg.line}` } })
+      if (mine?.id && msg.failed) {
+        // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
+        const { key, retryAt = {} } = await chrome.storage.local.get(['key', 'retryAt'])
+        retryAt[mine.id] = Date.now() + 60 * 60_000
+        await chrome.storage.local.set({ retryAt })
+        if (key) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items: [{ id: mine.id, message: String(msg.line).slice(0, 300) }] }) }).catch(() => undefined)
+      }
       return true
     })().then(reply)
     return true
@@ -53,6 +60,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // Aba de geração PELA TELA: qual pedido ela representa.
   if (msg.type === 'screenJobForMe') {
     ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); const j = sender.tab && screenJobs[sender.tab.id]; return j && Date.now() - j.at < 5 * 60_000 ? j : null })().then(reply)
+    return true
+  }
+  if (msg.type === 'screenStep') {
+    edit('screenJobs', (j) => { if (sender.tab && j[sender.tab.id]) j[sender.tab.id].advanced = Date.now(); return true }).then(reply)
     return true
   }
   if (msg.type === 'screenDone') {
@@ -67,10 +78,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!j || String(j.account_id) !== String(msg.account_id) || Math.abs(j.amount - msg.amount) > 0.004) return { ok: false, message: 'A aba não bate com o pedido. Não abri.' }
       let u
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
-      if (u.protocol !== 'https:' || u.hostname !== 'www.facebook.com' || !u.pathname.startsWith('/billing_interfaces/third_party_initialization/')) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
+      const third = u.hostname === 'www.facebook.com' && u.pathname.startsWith('/billing_interfaces/third_party_initialization/')
+      const pay = /(^|\.)ebanx\.com$/.test(u.hostname) || u.hostname === 'facebook.dlocal.com'
+      if (u.protocol !== 'https:' || !(third || pay)) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
       const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
       const tab = win.tabs[0]
-      await edit('pending', (p) => { p[tab.id] = { account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id } })
+      await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id } })
       return { ok: true }
     })().then(reply)
     return true
@@ -124,10 +137,15 @@ async function tabReady(id, ms = 40_000) {
   while (Date.now() - t0 < ms) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) return false; if (t.status === 'complete') return true; await wait(400) }
   return false
 }
+/** Pode ter criado um Pix na Meta sem o código chegar: espera 1 h antes de gerar outro (evita Pix repetidos). */
+const MAYBE = /Pode ter gerado|Pix gerado|demorou demais|abrindo a segunda tela|tela da EBANX/
 /** Nada foi gerado (pode tentar de novo logo). */
-const NOTHING = /Nada foi gerado|não respondeu|Sem resposta|demorou demais|não mostrou o Pix depois|Faça login/
+const NOTHING = /Nada foi gerado|não respondeu|Sem resposta|Faça login/
 /** Próxima tentativa do pedido conforme o que aconteceu. */
-const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
+const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && MAYBE.test(line) ? 60 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
+/** Conta que usa a tela: lembrada por 1 dia (depois tenta o pedido direto de novo). */
+const ROUTE_TTL = 24 * 60 * 60_000
+const viaScreen = (routes, id) => typeof routes[String(id)] === 'number' && Date.now() - routes[String(id)] < ROUTE_TTL
 
 self.ucAutoTick = async function () {
   const { key, auto = true, autoLock = 0, retryAt = {}, routes = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'retryAt', 'routes'])
@@ -149,8 +167,8 @@ self.ucAutoTick = async function () {
   const todo = items.filter((i) => !(retryAt[i.id] && now < retryAt[i.id]))
   if (!todo.length) return 'nada novo'
   await chrome.storage.local.set({ autoLock: now, retryAt: { ...retryAt, ...Object.fromEntries(todo.map((i) => [i.id, now + 15 * 60_000])) } })
-  const direct = todo.filter((i) => routes[String(i.account_id)] !== 'screen')
-  const screen = todo.filter((i) => routes[String(i.account_id)] === 'screen')
+  const direct = todo.filter((i) => !viaScreen(routes, i.account_id))
+  const screen = todo.filter((i) => viaScreen(routes, i.account_id))
   const lines = []
   const result = {} // id → linha
   let opened = null
@@ -168,7 +186,7 @@ self.ucAutoTick = async function () {
       if (!res) for (const i of direct) result[i.id] = `${i.client_name}: a aba do Gerenciador não respondeu. Faça login no Facebook neste Chrome.`
       for (const l of res?.lines || []) { const it = direct.find((i) => l.startsWith(`${i.client_name}:`)); if (it) result[it.id] = l; else lines.push(l) }
       // Conta que recusou o pedido direto (ou não devolveu código): da próxima vez já vai direto para a tela.
-      for (const it of res?.screen || []) { routes[String(it.account_id)] = 'screen'; screen.push(it) }
+      for (const it of res?.screen || []) { routes[String(it.account_id)] = Date.now(); screen.push(it) }
       if (res?.screen?.length) await chrome.storage.local.set({ routes })
     }
     // Tela: várias ao mesmo tempo (cada uma na própria janela minimizada).
@@ -232,18 +250,20 @@ async function screenTry(item, visible) {
   const tab = win.tabs[0]
   await edit('screenJobs', (jobs) => {
     for (const [id, j] of Object.entries(jobs)) if (Date.now() - j.at > 10 * 60_000) delete jobs[id]
-    jobs[tab.id] = { account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
+    jobs[tab.id] = { id: item.id, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
   })
-  let line = null
+  let line = null, advanced = 0
   const t0 = Date.now()
-  while (!line && Date.now() - t0 < 120_000) {
+  // Até 2 min para chegar ao "Avançar"; depois dele, mais 2 min para a Meta mostrar o Pix (nunca fecha a janela no meio).
+  while (!line && Date.now() - (advanced || t0) < 120_000 && Date.now() - t0 < 300_000) {
     await wait(1500)
     await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
     line = s[tab.id]?.result || null
+    advanced = s[tab.id]?.advanced || 0
   }
   await edit('screenJobs', (jobs) => { delete jobs[tab.id] })
   await wait(4000) // deixa a Meta terminar de gravar antes de fechar
   await chrome.windows.remove(win.id).catch(() => undefined)
-  return line || `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi guardado.`
+  return line || (advanced ? `${item.client_name}: a Meta não terminou depois do "Avançar". Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.` : `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi gerado.`)
 }
