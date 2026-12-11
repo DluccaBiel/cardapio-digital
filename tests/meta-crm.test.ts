@@ -90,6 +90,16 @@ describe('Lead da LP junto com o pixel', () => {
     expect(lq.event_id).toBe('abc12345-ef:LeadQualificado')
     expect(lq.action_source).toBe('website')
   })
+  it('leva a versão do teste A/B da LP (só A ou B)', async () => {
+    const { buildEvent } = await import('../lib/leads/meta-crm')
+    const { pickUtm } = await import('../lib/leads/ad-leads')
+    const utm = pickUtm({ eid: 'abc12345-ef', versao: 'B' })
+    expect(utm.versao).toBe('B')
+    const e = buildEvent({ ...base, utm }, 'Lead') as { custom_data: Record<string, unknown> }
+    expect(e.custom_data.versao).toBe('B')
+    const x = buildEvent({ ...base, utm: { eid: 'abc12345-ef', versao: '<script>' } }, 'Lead') as { custom_data: Record<string, unknown> }
+    expect(x.custom_data.versao).toBeUndefined()
+  })
   it('sem eid (leads antigos) continua como evento do CRM', async () => {
     const { buildEvent } = await import('../lib/leads/meta-crm')
     const e = buildEvent({ ...base, utm: {} }, 'Lead') as Record<string, unknown>

@@ -54,7 +54,7 @@ const CLASSE: Record<LeadClass, { titulo: string; chamar: string }> = {
   C: { titulo: '⚪ *LEAD C*', chamar: '⏱️ Chame em até 1 minuto' },
 }
 
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'fbc', 'fbp', 'eid', 'cookies'] as const
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'fbc', 'fbp', 'eid', 'cookies', 'versao'] as const
 
 /** Só dígitos, sem o 55; aceita 10 ou 11 dígitos (DDD + número). */
 export function brPhone(v: string): string | null {

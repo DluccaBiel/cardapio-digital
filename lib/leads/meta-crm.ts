@@ -125,6 +125,8 @@ export function buildEvent(lead: CrmLead, eventName: string, now = new Date(), h
       lead_event_source: 'Undercut',
       lead_level: lead.level,
       ...(lead.score != null ? { lead_score: lead.score } : {}),
+      // versão da 1ª tela da LP no teste A/B (mesmo parâmetro do pixel)
+      ...(/^[AB]$/.test(lead.utm?.versao || '') ? { versao: lead.utm!.versao } : {}),
     },
   }
 }
