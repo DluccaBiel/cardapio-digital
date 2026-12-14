@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { getWorkspaceBySlug } from '../../../../lib/db/workspaces'
 import { createServerClient } from '../../../../lib/supabaseServer'
 import { metaConfig } from '../../../../lib/meta/graph'
+import { managedAccess } from '../../../../lib/access'
 import { fundingLabel } from '../../../../lib/db/overview'
 import type { MockAdAccount } from '../../../../lib/mock'
 import { AccountsScreen } from '../../../../components/hub/accounts/AccountsScreen'
@@ -58,6 +59,9 @@ export default async function ContasPage({ params }: { params: { ws: string } })
     .eq('workspace_id', workspace.id)
     .eq('enabled', true)
 
+  // Acesso "Ver e editar" sem Facebook próprio busca as contas no portfólio do ADM: está configurado.
+  const fromParent = (enabledBusinesses ?? 0) === 0 && Boolean((await managedAccess(workspace.id))?.can_edit)
+
   return (
     <AccountsScreen
       initialAccounts={accounts}
@@ -65,7 +69,7 @@ export default async function ContasPage({ params }: { params: { ws: string } })
       live={{
         ws: workspace.slug,
         canManage: ['owner', 'coordenador'].includes(workspace.role),
-        configured: (enabledBusinesses ?? 0) > 0 || metaConfig() !== null,
+        configured: (enabledBusinesses ?? 0) > 0 || fromParent || metaConfig() !== null,
         schemaReady: !error,
         clients: (clients ?? []) as { id: string; name: string }[],
       }}

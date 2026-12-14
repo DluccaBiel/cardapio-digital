@@ -170,7 +170,7 @@ function AccessForm({ initial, clients, busy, isNew, onClose, onSave }: { initia
         </div>
         <fieldset className="border-0 p-0">
           <legend className={legend}>O que ela pode fazer</legend>
-          <label className="flex gap-2 py-1"><input type="radio" name="perm" checked={f.canEdit} onChange={() => setF({ ...f, canEdit: true })} /> Ver e editar (conecta o próprio Facebook)</label>
+          <label className="flex gap-2 py-1"><input type="radio" name="perm" checked={f.canEdit} onChange={() => setF({ ...f, canEdit: true })} /> Ver e editar (busca as contas do seu portfólio e escolhe as que cuida)</label>
           <label className="flex gap-2 py-1"><input type="radio" name="perm" checked={!f.canEdit} onChange={() => setF({ ...f, canEdit: false })} /> Só ver (apenas os clientes que você adicionar)</label>
         </fieldset>
         <fieldset className="border-0 p-0">

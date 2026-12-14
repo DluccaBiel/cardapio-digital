@@ -10,6 +10,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { managedAccess } from '../access'
+import { syncPortfolioFromParent } from '../accesses'
 import { createAdminClient } from '../supabaseAdmin'
 import { accountTokens } from './tokens'
 import { decryptToken } from './crypto'
@@ -88,7 +89,13 @@ export async function syncWorkspaceMeta(db: SupabaseClient, workspaceId: string)
       sources.push({ metaBusinessId: b.id, businessId: b.business_id, name: b.name, token })
     }
   } else {
-    const legacy = (await managedAccess(workspaceId)) ? null : metaConfig()
+    const access = await managedAccess(workspaceId)
+    // Acesso "Ver e editar" sem Facebook próprio: as contas vêm do portfólio do ADM (conexão dele).
+    if (access?.can_edit) {
+      const r = await syncPortfolioFromParent(createAdminClient(), workspaceId, access.parent_workspace_id)
+      return { ...r, linked: 0, enriched: 0, businesses: 0, synced_at: now }
+    }
+    const legacy = access ? null : metaConfig()
     if (!legacy) {
       throw new MetaError('Nenhum portfólio conectado. Conecte sua conta do Facebook em Configurações → Integrações e ative os portfólios.')
     }
