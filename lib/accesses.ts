@@ -61,3 +61,57 @@ export async function setSharedClients(admin: SupabaseClient, sourceWs: string, 
   }
   return null
 }
+
+/** Campos da conta que são do workspace de destino (escolhas da pessoa) — nunca copiados por cima. */
+const OWN_FIELDS = new Set(['id', 'workspace_id', 'client_id', 'meta_business_id', 'is_watched', 'funding_override', 'created_at', 'updated_at'])
+const copied = (a: Record<string, unknown>) => Object.fromEntries(Object.entries(a).filter(([k]) => !OWN_FIELDS.has(k)))
+
+/**
+ * "Buscar contas da BM" num workspace de acesso com "Ver e editar" e sem Facebook próprio:
+ * traz TODAS as contas Meta do ADM (o portfólio dele), lidas pela conexão do ADM (account_shares).
+ * Chegam sem acompanhar e sem cliente — a pessoa escolhe as que cuida. Contas já existentes só têm
+ * os números atualizados; acompanhar/cliente/correção Pix-cartão da pessoa ficam como estão.
+ */
+export async function syncPortfolioFromParent(admin: SupabaseClient, targetWs: string, sourceWs: string): Promise<{ total: number; created: number; updated: number; errors: string[] }> {
+  const errors: string[] = []
+  const [{ data: sources, error: e1 }, { data: shares, error: e2 }, { data: mine, error: e3 }] = await Promise.all([
+    admin.from('ad_accounts').select('*').eq('workspace_id', sourceWs).eq('platform', 'meta'),
+    admin.from('account_shares').select('ad_account_id, source_account_id').eq('workspace_id', targetWs).eq('source_workspace_id', sourceWs),
+    admin.from('ad_accounts').select('id, external_account_id').eq('workspace_id', targetWs).eq('platform', 'meta'),
+  ])
+  if (e1 || e2 || e3) throw new Error('Não consegui ler as contas do portfólio.')
+  const sharedBySource = new Map((shares ?? []).map((s) => [s.source_account_id as string, s.ad_account_id as string]))
+  const mineByExt = new Map((mine ?? []).map((a) => [a.external_account_id as string, a.id as string]))
+
+  let created = 0
+  let updated = 0
+  for (const src of (sources ?? []) as Record<string, unknown>[]) {
+    const sourceId = src.id as string
+    const shared = sharedBySource.get(sourceId)
+    if (shared) {
+      const { error } = await admin.from('ad_accounts').update(copied(src)).eq('workspace_id', targetWs).eq('id', shared)
+      if (error) errors.push(`${src.name}: não consegui atualizar.`)
+      else updated += 1
+      continue
+    }
+    // Conta que a pessoa já tem por conta própria (Facebook dela): não mexe.
+    if (mineByExt.has(src.external_account_id as string)) continue
+    const { data: copy, error } = await admin
+      .from('ad_accounts')
+      .insert({ ...copied(src), workspace_id: targetWs, client_id: null, meta_business_id: null, is_watched: false })
+      .select('id')
+      .single()
+    if (error || !copy) {
+      errors.push(`${src.name}: não consegui adicionar.`)
+      continue
+    }
+    const { error: shareErr } = await admin.from('account_shares').insert({ workspace_id: targetWs, ad_account_id: copy.id, source_workspace_id: sourceWs, source_account_id: sourceId })
+    if (shareErr) {
+      await admin.from('ad_accounts').delete().eq('workspace_id', targetWs).eq('id', copy.id)
+      errors.push(`${src.name}: não consegui vincular.`)
+      continue
+    }
+    created += 1
+  }
+  return { total: created + updated, created, updated, errors }
+}
