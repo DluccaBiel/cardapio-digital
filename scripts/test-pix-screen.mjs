@@ -18,7 +18,19 @@ let queue = [{ id: 'd', account_id: D, account_name: 'Conta D', client_name: 'Cl
 let shownAmount = 300 // o que a dLocal mostra
 let cardDefault = false // tela com o cartão já marcado
 const captured = [], mutations = []
-const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div><script>
+// Desde 14/12/2026 (EBANX): 'popup' = window.open (antigo) · 'anchor' = link <a target=_blank> para a EBANX ·
+// 'silent' = o Pix é criado mas nada aparece (só em "Fundos pré-pagos pendentes" depois de recarregar).
+let mode = 'popup'
+let pendingAmount = 0 // Pix já criado e pendente nesta conta (aparece na página)
+const created = []
+const EB = (n) => `https://customer-local-latam.ebanx.com/pix/checkout?hash=H${n}`
+const SHIM = (u) => `https://l.facebook.com/l.php?u=${encodeURIComponent(u)}&h=AT0`
+let pendingVia = 'menu' // 'menu' = só pelo menu "Mais opções" · 'data' = também nos dados da página (como a Meta real)
+const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type="application/json">{"node":{"__isXFBIPaymentSettingsCard":"XFBPaymentSettingsPendingPaymentsCard","transactions":{"nodes":[{"credential":{"display_name":"PIX","instrument_type":"PIX"},"total_amount":{"formatted_amount":"R$${pendingAmount},00"},"altpay_metadata":{"due_date":"2026-12-15","download_link":${JSON.stringify(EB(pendingAmount)).replace(/\//g, '\\/')}}}]}}}</script>` : ''
+const pendingHtml = () => pendingData() + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3><div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
+const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div><h3>Fundos disponíveis</h3><div role="button"><span>Mais opções</span></div></div><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div>${pendingHtml()}<h3>Atividade de pagamento</h3><script>
+const more = document.getElementById('more')
+if (more) more.onclick = () => { const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.innerHTML = '<a href="${SHIM(EB(pendingAmount))}" target="_blank"><span>Baixar</span></a>'; document.body.append(m) }
 fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', lsd: 'SEGREDO-LSD', __user: '61550000000000', __a: '1', doc_id: '111', fb_api_req_friendly_name: 'BillingHubLoad', variables: '{}' }) })
 document.getElementById('add').onclick = () => {
   const d = document.createElement('div'); d.setAttribute('role', 'dialog')
@@ -30,6 +42,13 @@ document.getElementById('add').onclick = () => {
   v.addEventListener('input', () => { const n = Number(v.value.replace(/[^\\d,]/g, '').replace(',', '.')); document.getElementById('tot').textContent = 'R$ ' + n.toFixed(2).replace('.', ',') })
   for (const id of ['pix', 'card']) document.getElementById(id).onclick = () => { for (const o of ['pix', 'card']) document.getElementById(o).setAttribute('aria-checked', String(o === id)) }
   document.getElementById('next').onclick = () => {
+    if ('${mode}' !== 'popup') {
+      fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_api_req_friendly_name: 'FakeCreatePix', amount: v.value }) })
+      if ('${mode}' === 'silent') { d.style.display = 'none'; return }
+      const n = Number(v.value.replace(/[^\\d,]/g, '').replace(',', '.'))
+      setTimeout(() => { d.innerHTML = '<p>Continue com PIX</p><a href="https://l.facebook.com/l.php?u=' + encodeURIComponent('https://customer-local-latam.ebanx.com/pix/checkout?hash=H' + n) + '" target="_blank"><span>Abrir PIX</span></a>'; d.querySelector('a').click() }, 400)
+      return
+    }
     const w = window.open('')
     setTimeout(() => { w.location.href = 'https://www.facebook.com/billing_interfaces/third_party_initialization/?billing_token=SEGREDO-TOKEN'; d.innerHTML = '<p>Continue a adicionar saldo à sua conta com PIX</p><div role="button">Voltar para PIX</div>' }, 400)
   }
@@ -46,10 +65,12 @@ await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
 // Redireciona pela página (o 302 do Playwright não passa pela rota falsa da dLocal em janela aberta pela extensão).
 await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ contentType: 'text/html', body: `<script>location.replace('https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X')</script>` }))
 await ctx.route('https://facebook.dlocal.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>Meta</p><p>Valor a pagar: R$ ${shownAmount}</p><div class="copy-button"><button data-clipboard-text="${pix('D' + shownAmount)}">Copiar código</button></div>` }))
+await ctx.route('https://customer-local-latam.ebanx.com/**', (r) => { const n = new URL(r.request().url()).searchParams.get('hash').slice(1); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>EBANX</p><p>Total: R$ ${n}.00</p><p>Código Pix</p><p>${pix('E' + n)}</p>` }) })
 await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   const u = new URL(r.request().url())
   if (u.pathname === '/api/graphql/') {
     const b = new URLSearchParams(r.request().postData() || '')
+    if (b.get('fb_api_req_friendly_name') === 'FakeCreatePix') { const n = Number(b.get('amount').replace(/[^\d,]/g, '').replace(',', '.')); created.push(n); pendingAmount = n; return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' }) }
     if (b.get('fb_api_req_friendly_name') === 'BillingThirdPartyAddFundsStateInitMutation') { mutations.push(1); return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ errors: [{ summary: 'Forma de pagamento não disponível' }] }) }) }
     return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' })
   }
@@ -96,6 +117,34 @@ try {
   queue = [{ id: 'e', account_id: 'abc', account_name: 'x', client_name: 'Cliente E', amount: 300 }]
   const r4 = await tick()
   log(captured.length === 2 && /inválid/.test(r4), 'conta inválida: não abre nada')
+
+  // EBANX por link comum (como a Meta faz desde 14/12/2026)
+  queue = [{ id: 'f', account_id: D, account_name: 'Conta D', client_name: 'Cliente F', amount: 300 }]
+  const waitCap = async (n, ms = 60000) => { const t = Date.now(); while (captured.length < n && Date.now() - t < ms) await new Promise((ok) => setTimeout(ok, 500)) }
+  await reset(); mode = 'anchor'; pendingAmount = 0
+  await tick(); await waitCap(3)
+  log(captured.length === 3 && captured[2].code === pix('E300') && captured[2].amount === 300 && created.length === 1, `EBANX por link <a target=_blank>: lê o endereço e guarda o código (${captured.length} guardados, ${created.length} criados)`)
+
+  // Pix criado sem nada na tela: recarrega e lê em "Fundos pré-pagos pendentes", sem criar outro
+  await reset(); mode = 'silent'; pendingAmount = 0
+  const r6 = await tick(); await waitCap(4, 30000)
+  log(captured.length === 4 && captured[3].code === pix('E300') && created.length === 2, `nada depois do "Avançar": recarrega e lê o Pix pendente (1 só criado) — ${r6.split('\n').pop()}`)
+
+  // Já há um Pix pendente do mesmo valor: usa esse, NÃO cria outro
+  await reset(); mode = 'anchor'; pendingAmount = 300
+  const r7 = await tick(); await waitCap(5, 30000)
+  log(captured.length === 5 && created.length === 2 && /nenhum Pix novo/.test(r7), `Pix pendente do mesmo valor: reaproveita, nenhum criado — ${r7.split('\n').pop()}`)
+
+  // Pendente nos dados da página (como a Meta real): lê sem abrir menu
+  await reset(); mode = 'anchor'; pendingAmount = 300; pendingVia = 'data'
+  const r8 = await tick(); await waitCap(6, 30000)
+  log(captured.length === 6 && captured[5].code === pix('E300') && created.length === 2 && /nenhum Pix novo/.test(r8), `Pix pendente nos dados da página: reaproveita sem menu — ${r8.split('\n').pop()}`)
+  pendingVia = 'menu'
+
+  // Pendente de OUTRO valor: não serve, cria o do valor pedido
+  await reset(); mode = 'anchor'; pendingAmount = 250
+  await tick(); await waitCap(7)
+  log(captured.length === 7 && captured[6].amount === 300 && created.length === 3, 'pendente de outro valor: ignora e gera o do valor pedido')
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
 } finally {

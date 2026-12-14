@@ -18,7 +18,8 @@
   const fail = async (t) => { say(t); await chrome.runtime.sendMessage({ type: 'pendingDone', line: t, failed: true, keep: 60_000 }).catch(() => undefined) }
   say('Procurando o código Pix…')
   const crcOk = (c) => { const m = /6304([0-9A-F]{4})$/i.exec(c); if (!m) return false; let x = 0xffff; for (const ch of c.slice(0, -4)) { x ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) x = x & 0x8000 ? ((x << 1) ^ 0x1021) & 0xffff : (x << 1) & 0xffff } return x.toString(16).toUpperCase().padStart(4, '0') === m[1].toUpperCase() }
-  const money = (s) => Number(String(s).replace(/[^\d.,]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+  // "R$ 1.500,00", "R$ 150.00" (EBANX) e "1,500.00": o separador seguido de 2 dígitos no fim é o dos centavos.
+  const money = (s) => { const t = String(s).replace(/[^\d.,]/g, ''); const m = /[.,](\d{2})$/.exec(t); return Number((m ? t.slice(0, -3) : t).replace(/[.,]/g, '') + (m ? `.${m[1]}` : '')) }
   for (let i = 0; i < 90; i++) {
     const codes = new Set()
     document.querySelectorAll('input,textarea').forEach((e) => shown(e) && (e.value.replace(/[\r\n\t]/g, '').trim().match(RE) || []).forEach((c) => codes.add(c)))
@@ -28,7 +29,7 @@
     while (w.nextNode()) if (w.currentNode.nodeValue.includes('00020') && shown(w.currentNode.parentElement)) (w.currentNode.parentElement.textContent.replace(/[\r\n\t]/g, '').match(RE) || []).forEach((c) => codes.add(c))
     if (codes.size > 1) return fail('Há mais de um código nesta tela. Pix gerado: copie e use "Colar um Pix" no Undercut.')
     if (codes.size === 1) {
-      const values = [...new Set((document.body.innerText.match(/R\$\s?\d[\d.]*(?:,\d{2})?/g) || []).map(money))]
+      const values = [...new Set((document.body.innerText.match(/R\$\s?\d[\d.,]*\d/g) || []).map(money))]
       if (values.length && !values.some((v) => Math.abs(v - p.amount) < 0.005)) return fail('O valor desta tela não é o pedido. Pix gerado, mas nada foi guardado.')
       const code = [...codes][0]
       if (!crcOk(code)) return fail('O código desta tela está incompleto. Pix gerado: copie e use "Colar um Pix" no Undercut.')

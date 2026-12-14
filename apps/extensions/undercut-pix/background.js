@@ -1,4 +1,4 @@
-// Abastecimento PIX — coleta 100% automática (v0.11.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.13.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (mine?.id && msg.failed) {
         // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
         const { key, retryAt = {} } = await chrome.storage.local.get(['key', 'retryAt'])
-        retryAt[mine.id] = Date.now() + 60 * 60_000
+        retryAt[mine.id] = Date.now() + 15 * 60_000 // a próxima volta lê o Pix pendente da Meta em vez de criar outro
         await chrome.storage.local.set({ retryAt })
         if (key) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items: [{ id: mine.id, message: String(msg.line).slice(0, 300) }] }) }).catch(() => undefined)
       }
@@ -142,7 +142,7 @@ const MAYBE = /Pode ter gerado|Pix gerado|demorou demais|abrindo a segunda tela|
 /** Nada foi gerado (pode tentar de novo logo). */
 const NOTHING = /Nada foi gerado|não respondeu|Sem resposta|Faça login/
 /** Próxima tentativa do pedido conforme o que aconteceu. */
-const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && MAYBE.test(line) ? 60 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
+const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && MAYBE.test(line) ? 15 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
 /** Conta que usa a tela: lembrada por 1 dia (depois tenta o pedido direto de novo). */
 const ROUTE_TTL = 24 * 60 * 60_000
 const viaScreen = (routes, id) => typeof routes[String(id)] === 'number' && Date.now() - routes[String(id)] < ROUTE_TTL
@@ -254,8 +254,9 @@ async function screenTry(item, visible) {
   })
   let line = null, advanced = 0
   const t0 = Date.now()
-  // Até 2 min para chegar ao "Avançar"; depois dele, mais 2 min para a Meta mostrar o Pix (nunca fecha a janela no meio).
-  while (!line && Date.now() - (advanced || t0) < 120_000 && Date.now() - t0 < 300_000) {
+  // Até 2 min para chegar ao "Avançar"; depois dele, mais 3 min para a Meta mostrar o Pix ou, sem resposta, recarregar a
+  // página e ler o Pix em "Fundos pré-pagos pendentes" (nunca fecha a janela no meio).
+  while (!line && Date.now() - (advanced || t0) < (advanced ? 180_000 : 120_000) && Date.now() - t0 < 360_000) {
     await wait(1500)
     await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
