@@ -44,6 +44,19 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 - Espera depois de "Avançar": 75 s (era 45 s).
 - Testes: `node scripts/test-pix-fast.mjs` (8) · `test-pix-screen.mjs` (7) · `test-pix-auto.mjs` (7) · `test-pix-kick.mjs` (5), todos com `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`.
 
+## v0.13.0 (14/12/2026) — EBANX por link e Pix pendente reaproveitado
+
+- Causa do erro "a Meta não mostrou o Pix depois de Avançar": a Meta passou a abrir a EBANX por um **link comum**
+  (`<a target=_blank>`, embrulhado em `l.facebook.com/l.php?u=…`), não por `window.open`. O Pix era criado na Meta,
+  mas a extensão não via o endereço.
+- Agora: links desembrulhados (`unwrap`) no `hook.js` e no `screen.js`; clique em link da EBANX/dLocal durante a geração
+  vira aviso para a extensão; a resposta do "Avançar" também é lida.
+- **Antes de gerar**, a extensão procura um Pix **pendente do mesmo valor** na conta ("Fundos pré-pagos pendentes":
+  dados da página `instrument_type: PIX` + `download_link`, ou o menu "Mais opções") e lê esse — **nenhum Pix novo**.
+- Sem resposta depois do "Avançar": recarrega a página e lê o Pix em "Fundos pré-pagos pendentes" (nunca gera outro).
+- "Pode ter gerado um Pix" repete em 15 min (antes 1 h), já que a repetição reaproveita o pendente.
+- Testes: `scripts/test-pix-screen.mjs` (12/12, Meta falsa com link embrulhado, Pix silencioso e pendente).
+
 ## v0.12.0 (11/12/2026) — Pix gerado nunca se perde
 
 - **Tela (dLocal/EBANX)**: o Pix visto depois do "Avançar" é guardado pela própria tela (`screen.js`), com a conta e o valor do pedido, ANTES de a janela fechar (antes dependia do `gen.js` buscar a fila de novo — a janela fechava em 4 s e o código se perdia).

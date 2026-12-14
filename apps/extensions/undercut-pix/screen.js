@@ -13,7 +13,8 @@
   if (!job) return
   window.__ucScreenJob = true // o gen.js não guarda de novo o mesmo Pix
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
-  const money = (s) => Number(String(s).replace(/[^\d.,]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'))
+  // "R$ 1.500,00", "R$ 150.00" (EBANX) e "1,500.00": o separador seguido de 2 dígitos no fim é o dos centavos.
+  const money = (s) => { const t = String(s).replace(/[^\d.,]/g, ''); const m = /[.,](\d{2})$/.exec(t); return Number((m ? t.slice(0, -3) : t).replace(/[.,]/g, '') + (m ? `.${m[1]}` : '')) }
   const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
   const FORBIDDEN = /cart[aã]o|cr[eé]dito|d[eé]bito|boleto|nubank|mercado pago|paypal|pagar agora|remover|excluir/i
   const shown = (e) => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
@@ -28,6 +29,64 @@
   const accountOfUrl = () => { const q = new URL(location.href).searchParams; for (const k of ['asset_id', 'act', 'payment_account_id']) { const v = (q.get(k) || '').replace('act_', ''); if (/^\d{5,25}$/.test(v)) return v } return null }
 
   if (accountOfUrl() !== String(job.account_id)) return done('a página aberta não é da conta pedida. Nada foi gerado.')
+  // Link da tela do Pix (EBANX/dLocal ou a página de terceiros da Meta). Desde 14/12/2026 a Meta abre a EBANX por um
+  // link comum (<a target=_blank>), não por window.open: a extensão lê o endereço do link, sem clicar nele.
+  const PAY = /^https:\/\/(([a-z0-9-]+\.)*ebanx\.com|facebook\.dlocal\.com)\/|^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
+  // A Meta embrulha os links externos em l.facebook.com/l.php?u=…: desembrulha antes de conferir o domínio.
+  const unwrap = (h) => { try { const u = new URL(h, location.href); return /^lm?\.facebook\.com$/.test(u.hostname) && u.pathname === '/l.php' && u.searchParams.get('u') ? u.searchParams.get('u') : u.href } catch { return '' } }
+  const payLinks = () => [...document.querySelectorAll('a[href]')].filter(shown).map((a) => unwrap(a.href)).filter((h) => PAY.test(h))
+  // Pix pendente nos DADOS da página (cartão "Fundos pré-pagos pendentes": instrument_type PIX + valor + download_link).
+  // Lido sem clicar em nada. A tela da EBANX/dLocal confere o valor de novo antes de guardar.
+  const pendingFromData = () => {
+    const str = (x) => { try { return JSON.parse(`"${x}"`) } catch { return '' } }
+    for (const sc of document.scripts) {
+      const t = sc.textContent || ''
+      if (!t.includes('PendingPaymentsCard') || !t.includes('download_link')) continue
+      const card = t.slice(t.indexOf('PendingPaymentsCard'))
+      const re = /"instrument_type":"PIX"[\s\S]{0,4000}?"formatted_amount":"([^"]{1,40})"[\s\S]{0,600}?"download_link":"([^"]{10,600})"/g
+      for (let m = re.exec(card); m; m = re.exec(card)) {
+        const link = unwrap(str(m[2]))
+        if (PAY.test(link) && Math.abs(money(str(m[1])) - job.amount) < 0.005) return link
+      }
+    }
+    return null
+  }
+  const openPay = async (url, line) => {
+    const r = await chrome.runtime.sendMessage({ type: 'openThird', url, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name }).catch(() => null)
+    return done(r?.ok ? line : (r?.message || 'não consegui abrir a tela do Pix.'))
+  }
+  // Pix JÁ criado nesta conta com o mesmo valor ("Fundos pré-pagos pendentes" → "PIX: R$ 150,00" → "Mais opções" → "Exibir"):
+  // lê esse em vez de criar outro. Só abre o menu "Mais opções" da linha (não clica em mais nada).
+  const press = (e) => {
+    const b = e.closest('[role=button],button') || e
+    const r = b.getBoundingClientRect()
+    const o = { bubbles: true, cancelable: true, composed: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }
+    for (const [C, t] of [[PointerEvent, 'pointerover'], [PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) b.dispatchEvent(new C(t, o))
+  }
+  const pendingLink = async () => {
+    const rows = () => byText(document, /^PIX:\s*R\$\s?[\d.,]+$/i).filter((e) => Math.abs(money(ownText(e)) - job.amount) < 0.005)
+    const moreOf = (label) => {
+      let row = label
+      for (let i = 0; i < 12 && row && !byText(row, /^Mais opções$/i).length; i++) row = row.parentElement
+      const more = row ? byText(row, /^Mais opções$/i) : []
+      return more.length === 1 && byText(row, /^PIX:\s*R\$/i).length === 1 ? more[0] : null
+    }
+    const menuOpen = () => [...document.querySelectorAll('[role=menu]')].some(shown)
+    for (let n = 0; n < rows().length; n++) {
+      const before = new Set(payLinks())
+      let href = null
+      // A página pode ainda não responder ao clique logo que carrega: tenta abrir o menu até 4 vezes.
+      for (let k = 0; k < 4 && !href; k++) {
+        const more = rows()[n] && moreOf(rows()[n])
+        if (!more) break
+        if (!menuOpen()) press(more) // o menu da Meta só abre com o "apertar" completo do mouse (um click() sozinho não abre)
+        href = await until(() => payLinks().find((h) => !before.has(h)) || payLinks()[0], 4000)
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }))
+      if (href) return href
+    }
+    return null
+  }
 
   // 1) Adicionar saldo
   // Sem permissão de pagamento a Meta não mostra "Adicionar saldo": avisa na hora, sem esperar.
@@ -35,6 +94,12 @@
   const add = await until(() => byText(document, /^Adicionar saldo$/i)[0] || (NO_PERM.test(document.body.innerText) ? 'perm' : null), 40_000)
   if (add === 'perm') return done('seu Facebook não tem permissão de PAGAMENTO nesta conta (a Meta mostra "Permissões necessárias"). Peça ao admin da conta para liberar "Gerenciar pagamentos"/controle total para você. Nada foi gerado.')
   if (!add) return done('não achei "Adicionar saldo" (login do Facebook?). Nada foi gerado.')
+  await until(() => /Fundos pré-pagos pendentes|Atividade de pagamento/i.test(document.body.innerText) || null, 6000)
+  await wait(1500) // a lista de pendentes chega depois do resto da página
+  const old = pendingFromData() || await pendingLink()
+  if (old) return openPay(old, `a Meta já tinha um Pix pendente de ${brl(job.amount)} nesta conta: lendo o código dele (nenhum Pix novo criado)…`)
+  // Página recarregada depois de um "Avançar" sem resposta: nunca gera outro.
+  if (job.advanced) return done('a Meta não mostrou o Pix depois de "Avançar" e ele não aparece nos pendentes. Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.')
   add.click()
   const dlg = await until(() => { const d = dialog(); return d && /Adicionar fundos/i.test(d.innerText) && d.querySelector('input') ? d : null }, 30_000)
   if (!dlg) return done('a janela "Adicionar fundos" não abriu. Nada foi gerado.')
@@ -99,9 +164,16 @@
   // A Meta pode abrir a janela do Pix sozinha logo depois do "Avançar" (visto em 04/12/2026) ou pedir "Abrir PIX".
   window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin)
   await wait(300) // o aviso chega à página de forma assíncrona: só clica depois
+  const linksBefore = new Set(payLinks())
   next[0].click()
-  const open = await until(() => seen || third || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 75_000)
-  if (!open) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('a Meta não mostrou o Pix depois de "Avançar". Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.') }
+  const open = await until(() => seen || third || payLinks().find((h) => !linksBefore.has(h)) || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 50_000)
+  if (typeof open === 'string' && !third) third = open // link novo para a EBANX/dLocal na tela: usa o endereço, sem clicar
+  if (!open) {
+    // Nada apareceu: recarrega a página. O Pix criado aparece em "Fundos pré-pagos pendentes" e é lido de lá (sem gerar outro).
+    window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
+    location.reload()
+    return
+  }
   if (seen) {
     window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
     // Guarda AQUI, para a conta e o valor deste pedido, antes de a janela fechar.

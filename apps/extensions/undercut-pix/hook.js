@@ -23,11 +23,13 @@
   let popupMode = false
   const THIRD = /^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
   const PAYPAGE = /^https:\/\/([a-z0-9-]+\.)*ebanx\.com\/|^https:\/\/facebook\.dlocal\.com\//
+  // A Meta embrulha links externos em l.facebook.com/l.php?u=…: desembrulha antes de conferir o domínio.
+  const unwrap = (h) => { try { const u = new URL(String(h), location.href); return /^lm?\.facebook\.com$/.test(u.hostname) && u.pathname === '/l.php' && u.searchParams.get('u') ? new URL(u.searchParams.get('u')).href : u.href } catch { return '' } }
   const realOpen = window.open
   window.open = function (u, ...rest) {
     if (!popupMode) return realOpen.call(this, u, ...rest)
     // Endereço da segunda tela (Meta) ou da própria EBANX/dLocal: vai para a extensão. Qualquer outro abre de verdade.
-    const seen = (x) => { try { const href = new URL(String(x), location.href).href; if (THIRD.test(href) || PAYPAGE.test(href)) { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: href }, location.origin) } else if (!/^about:/.test(href)) realOpen.call(window, href) } catch { /* ignora */ } }
+    const seen = (x) => { try { const href = unwrap(x); if (THIRD.test(href) || PAYPAGE.test(href)) { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: href }, location.origin) } else if (!/^about:/.test(href)) realOpen.call(window, href) } catch { /* ignora */ } }
     if (u) seen(u)
     const loc = { assign: seen, replace: seen, toString: () => 'about:blank' }
     Object.defineProperty(loc, 'href', { get: () => 'about:blank', set: seen })
@@ -35,6 +37,18 @@
     Object.defineProperty(w, 'location', { get: () => loc, set: seen })
     return w
   }
+  // Desde 14/12/2026 a Meta abre a EBANX por link (<a target=_blank>), sem window.open: durante a geração automática
+  // o clique nesse link (do usuário ou do próprio site, a.click()) também vira aviso para a extensão, sem abrir nada.
+  const payHref = (a) => { const h = unwrap(a.href); return THIRD.test(h) || PAYPAGE.test(h) ? h : null }
+  const grab = (h) => { popupMode = false; window.postMessage({ source: 'uc-pix-hook', third: h }, location.origin) }
+  document.addEventListener('click', (e) => {
+    if (!popupMode) return
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null
+    const h = a && payHref(a)
+    if (h) { e.preventDefault(); e.stopImmediatePropagation(); grab(h) }
+  }, true)
+  const aClick = HTMLAnchorElement.prototype.click
+  HTMLAnchorElement.prototype.click = function () { const h = popupMode && payHref(this); if (h) return grab(h); return aClick.apply(this, arguments) }
 
   // ---------- filtro do relatório ----------
   const SECRET_KEY = /^(fb_dtsg|fb_dtsg_ag|lsd|jazoest|av|dpr|ph|access_token|token|session|cookie|qpl_active_flow_ids|x_fb_lsd|_reqname|_reqsrc|_sessionid|cquick|cquick_token|ctarget|__(a|aaid|user|req|hs|dyn|csr|rev|s|hsi|comet_req|ccg|spin_[a-z]+|jssesw|hblp|hsdp|crn|bid|activeScenarioIDs|activeScenarios|interactionsMetadata|crash_obid|dr)|__relay_internal__\w*)$|token|hash|secret|password|senha|cuid|session_id|cookie/i
@@ -133,6 +147,12 @@
     if (req && PIX_MUTATION.test(String(req.fb_api_req_friendly_name || ''))) {
       learnTemplate(req, res)
       const st = res?.data?.billing_add_funds?.paymentStep
+      // Contas EBANX/dLocal: a resposta do "Avançar" traz o endereço da tela do Pix (sem código): avisa a extensão.
+      if (popupMode && st && typeof st.copy_code !== 'string') {
+        let link = null
+        walk(st, (v) => { if (!link && typeof v === 'string' && /^https:\/\//.test(v)) { const h = unwrap(v); if (THIRD.test(h) || PAYPAGE.test(h)) link = h } return v })
+        if (link) grab(link)
+      }
       if (st && typeof st.copy_code === 'string') window.postMessage({ source: 'uc-pix-hook', seen: {
         code: st.copy_code, payer: st.payer_id != null ? String(st.payer_id) : null,
         cents: st.amount?.amount_with_offset != null ? Number(st.amount.amount_with_offset) : null,
@@ -158,7 +178,8 @@
       const method = init?.method || input?.method || 'GET'
       const gql = /\/api\/graphql\//.test(String(url))
       if (rec || gql) {
-        const name = gql ? String(init?.body ?? '').match(/fb_api_req_friendly_name=([^&]+)/)?.[1] || '' : ''
+        const b = init?.body
+        const name = !gql ? '' : b instanceof URLSearchParams || (typeof FormData !== 'undefined' && b instanceof FormData) ? String(b.get('fb_api_req_friendly_name') || '') : String(b ?? '').match(/fb_api_req_friendly_name=([^&]+)/)?.[1] || ''
         if (rec || PIX_MUTATION.test(name)) res.clone().text().then((t) => observe(method, url, init?.body, res.status, t)).catch(() => undefined)
         else observe(method, url, init?.body, res.status, null)
       }
@@ -199,7 +220,7 @@
       return { ok: false, refused: true, error: msg }
     }
     const links = []
-    walk(step, (v) => { if (typeof v === 'string' && /^https:\/\/[\w.-]*ebanx\.com\//.test(v)) links.push(v) })
+    walk(step, (v) => { const h = typeof v === 'string' && /^https:\/\//.test(v) ? unwrap(v) : ''; if (/^https:\/\/[\w.-]*ebanx\.com\//.test(h)) links.push(h) })
     return {
       ok: true,
       code: typeof step.copy_code === 'string' ? step.copy_code : null,
