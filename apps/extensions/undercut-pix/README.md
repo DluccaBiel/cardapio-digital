@@ -5,6 +5,12 @@ Fluxo (v0.11.0): entre com o login do Undercut no ícone da extensão e deixe o 
 Para se a conta, o valor ou a tela forem diferentes; nunca clica em cartão, pagar ou remover. Não guarda valor, conta, código nem o que você digita. Não paga e não envia. Permissão do Facebook (adsmanager/business/www) vem na instalação para o botão flutuante (exceção à regra de hosts, pedida pelo usuário em 04/12/2026).
 
 **Aprender (botão PIX flutuante):** no Gerenciador com `act=` no endereço, escreva o valor, clique em Aprender, gere o Pix, clique em Terminar e baixe/copie o relatório. Grava cliques e o FORMATO dos pedidos que o site faz (como a extensão iFood), trocando conta, valor e código por {CONTA}/{VALOR}/{CODIGO_PIX}; tokens/cookies/cabeçalhos nunca. Teste: `node scripts/test-pix-extension.mjs`. Login: só dono/coordenador (escopos `pix:ler`/`pix:escrever`).
+## Meta lenta para listar o Pix criado (v0.14.0)
+
+- 15/12/2026: depois do "Avançar" a Meta criou o Pix, mas ele só entrou em "Fundos pré-pagos pendentes" segundos/minutos depois; a extensão olhava uma vez só (e o sinal "Atividade de pagamento" também está no menu lateral) e desistia.
+- Agora espera a linha "PIX: R$ …" do mesmo valor (até 12 s; 25 s depois de um "Avançar"), recarrega e procura até 4 vezes (~3 min) e nunca cria outro.
+- Pedido que "pode ter gerado um Pix" fica 3 h só procurando o pendente (pela tela, nunca pelo pedido direto). Quando aparece, lê o código dele.
+
 ## API para outra extensão (chave `X-API-Key` do login com `extension: "undercut-pix"`)
 - `GET /api/v1/pix/queue` → `[{ id, account_id, account_name, client_name, amount }]`
 - `POST /api/v1/pix/capture` `{ account_id, amount, code, expires_at? }` → guarda para conferência. O cliente vem do número da conta **lido na tela**; nunca envie o número da fila sem conferir. Recusa: valor diferente, recebedor que não é o Facebook, código repetido/vencido, conta sem cliente ou grupo.

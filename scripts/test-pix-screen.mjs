@@ -25,6 +25,7 @@ let pendingAmount = 0 // Pix já criado e pendente nesta conta (aparece na pági
 const created = []
 const EB = (n) => `https://customer-local-latam.ebanx.com/pix/checkout?hash=H${n}`
 const SHIM = (u) => `https://l.facebook.com/l.php?u=${encodeURIComponent(u)}&h=AT0`
+let hideLoads = 0, delayLoads = 0 // o Pix criado só aparece nos pendentes depois de N carregamentos (Meta lenta)
 let pendingVia = 'menu' // 'menu' = só pelo menu "Mais opções" · 'data' = também nos dados da página (como a Meta real)
 const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type="application/json">{"node":{"__isXFBIPaymentSettingsCard":"XFBPaymentSettingsPendingPaymentsCard","transactions":{"nodes":[{"credential":{"display_name":"PIX","instrument_type":"PIX"},"total_amount":{"formatted_amount":"R$${pendingAmount},00"},"altpay_metadata":{"due_date":"2026-12-15","download_link":${JSON.stringify(EB(pendingAmount)).replace(/\//g, '\\/')}}}]}}}</script>` : ''
 const pendingHtml = () => pendingData() + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3><div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
@@ -70,10 +71,11 @@ await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   const u = new URL(r.request().url())
   if (u.pathname === '/api/graphql/') {
     const b = new URLSearchParams(r.request().postData() || '')
-    if (b.get('fb_api_req_friendly_name') === 'FakeCreatePix') { const n = Number(b.get('amount').replace(/[^\d,]/g, '').replace(',', '.')); created.push(n); pendingAmount = n; return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' }) }
+    if (b.get('fb_api_req_friendly_name') === 'FakeCreatePix') { const n = Number(b.get('amount').replace(/[^\d,]/g, '').replace(',', '.')); created.push(n); pendingAmount = n; hideLoads = delayLoads; return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' }) }
     if (b.get('fb_api_req_friendly_name') === 'BillingThirdPartyAddFundsStateInitMutation') { mutations.push(1); return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ errors: [{ summary: 'Forma de pagamento não disponível' }] }) }) }
     return r.fulfill({ contentType: 'application/json', body: '{"data":{}}' })
   }
+  if (hideLoads > 0) { hideLoads--; const keep = pendingAmount; pendingAmount = 0; const h = details(); pendingAmount = keep; return r.fulfill({ contentType: 'text/html; charset=utf-8', body: h }) }
   return r.fulfill({ contentType: 'text/html; charset=utf-8', body: details() })
 })
 // Aba aberta pela extensão antes do Playwright interceptar cai em erro de DNS (só no teste): recarrega uma vez.
@@ -87,7 +89,7 @@ let [sw] = ctx.serviceWorkers()
 if (!sw) sw = await ctx.waitForEvent('serviceworker')
 await sw.evaluate(() => chrome.storage.local.set({ key: 'ck_live_teste' }))
 const tick = () => sw.evaluate(() => self.ucAutoTick())
-const reset = () => sw.evaluate(() => chrome.storage.local.set({ retryAt: {}, autoLock: 0 }))
+const reset = (keepMaybe = false) => sw.evaluate((k) => chrome.storage.local.set({ retryAt: {}, autoLock: 0, ...(k ? {} : { maybe: {} }) }), keepMaybe)
 try {
   const r1 = await tick()
   log(mutations.length === 1, 'tenta primeiro o pedido direto (recusado: nada criado)')
@@ -145,6 +147,22 @@ try {
   await reset(); mode = 'anchor'; pendingAmount = 250
   await tick(); await waitCap(7)
   log(captured.length === 7 && captured[6].amount === 300 && created.length === 3, 'pendente de outro valor: ignora e gera o do valor pedido')
+
+  // Meta lenta (15/12/2026): o Pix criado só aparece nos pendentes no 3º carregamento → recarrega e lê, sem criar outro
+  await reset(); mode = 'silent'; pendingAmount = 0; delayLoads = 2
+  const r9 = await tick(); await waitCap(8, 30000)
+  log(captured.length === 8 && captured[7].code === pix('E300') && created.length === 4, `Pix aparece só depois de recarregar 2 vezes: lê (1 só criado) — ${r9.split('\n').pop()}`)
+
+  // Meta não mostra o Pix nem depois de várias recargas → avisa, e nas próximas rodadas SÓ procura (nunca cria outro)
+  await reset(); mode = 'silent'; pendingAmount = 0; delayLoads = 99
+  const r10 = await tick()
+  log(created.length === 5 && /Pode ter gerado/.test(r10) && captured.length === 8, `Pix não aparece: desiste sem criar outro — ${r10.split('\n').pop()}`)
+  await reset(true)
+  const r11 = await tick()
+  log(created.length === 5 && /anterior ainda não aparece/.test(r11), `próxima rodada só procura (nenhum criado) — ${r11.split('\n').pop()}`)
+  await reset(true); hideLoads = 0
+  const r12 = await tick(); await waitCap(9, 30000)
+  log(captured.length === 9 && created.length === 5 && /nenhum Pix novo/.test(r12), `quando aparece, lê o mesmo Pix (nenhum criado) — ${r12.split('\n').pop()}`)
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
 } finally {

@@ -1,4 +1,4 @@
-// Abastecimento PIX — coleta 100% automática (v0.13.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.14.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
@@ -59,7 +59,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   // Aba de geração PELA TELA: qual pedido ela representa.
   if (msg.type === 'screenJobForMe') {
-    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); const j = sender.tab && screenJobs[sender.tab.id]; return j && Date.now() - j.at < 5 * 60_000 ? j : null })().then(reply)
+    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); const j = sender.tab && screenJobs[sender.tab.id]; return j && Date.now() - j.at < 11 * 60_000 ? j : null })().then(reply)
     return true
   }
   if (msg.type === 'screenStep') {
@@ -167,8 +167,11 @@ self.ucAutoTick = async function () {
   const todo = items.filter((i) => !(retryAt[i.id] && now < retryAt[i.id]))
   if (!todo.length) return 'nada novo'
   await chrome.storage.local.set({ autoLock: now, retryAt: { ...retryAt, ...Object.fromEntries(todo.map((i) => [i.id, now + 15 * 60_000])) } })
-  const direct = todo.filter((i) => !viaScreen(routes, i.account_id))
-  const screen = todo.filter((i) => viaScreen(routes, i.account_id))
+  // Pedido que pode já ter criado um Pix vai pela tela, só para procurar o pendente (nunca pelo pedido direto, que criaria outro).
+  const { maybe: mb0 = {} } = await chrome.storage.local.get('maybe')
+  const looking = (i) => Boolean(mb0[i.id] && now - mb0[i.id] < 3 * 60 * 60_000)
+  const direct = todo.filter((i) => !viaScreen(routes, i.account_id) && !looking(i))
+  const screen = todo.filter((i) => viaScreen(routes, i.account_id) || looking(i))
   const lines = []
   const result = {} // id → linha
   let opened = null
@@ -197,7 +200,16 @@ self.ucAutoTick = async function () {
     for (const it of todo) if (result[it.id]) lines.push(result[it.id])
     const { retryAt: t = {} } = await chrome.storage.local.get('retryAt')
     for (const it of todo) t[it.id] = nextTry(result[it.id], Date.now())
-    await chrome.storage.local.set({ retryAt: t, autoLast: { at: Date.now(), lines } })
+    // Pedido que PODE ter criado um Pix: nas próximas 3 h só procura o Pix pendente na Meta, nunca cria outro.
+    const { maybe: mb = {} } = await chrome.storage.local.get('maybe')
+    for (const id of Object.keys(mb)) if (Date.now() - mb[id] > 3 * 60 * 60_000) delete mb[id]
+    for (const it of todo) {
+      const l = result[it.id]
+      if (l && /guardado ✓|lendo o código dele/.test(l)) delete mb[it.id]
+      // Só o que é dúvida de verdade (não "abrindo a tela do Pix", que segue sozinho e guarda o código depois).
+      else if (l && /Pode ter gerado|demorou demais|Pix gerado, mas/.test(l) && !mb[it.id]) mb[it.id] = Date.now()
+    }
+    await chrome.storage.local.set({ retryAt: t, maybe: mb, autoLast: { at: Date.now(), lines } })
     await reportLines(key, todo, lines)
     return lines.join('\n')
   } finally {
@@ -248,15 +260,18 @@ async function screenTry(item, visible) {
     visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
   )
   const tab = win.tabs[0]
+  const { maybe = {} } = await chrome.storage.local.get('maybe')
+  const lookOnly = Boolean(maybe[item.id] && Date.now() - maybe[item.id] < 3 * 60 * 60_000)
   await edit('screenJobs', (jobs) => {
     for (const [id, j] of Object.entries(jobs)) if (Date.now() - j.at > 10 * 60_000) delete jobs[id]
-    jobs[tab.id] = { id: item.id, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible }
+    jobs[tab.id] = { id: item.id, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible, lookOnly }
   })
   let line = null, advanced = 0
   const t0 = Date.now()
   // Até 2 min para chegar ao "Avançar"; depois dele, mais 3 min para a Meta mostrar o Pix ou, sem resposta, recarregar a
   // página e ler o Pix em "Fundos pré-pagos pendentes" (nunca fecha a janela no meio).
-  while (!line && Date.now() - (advanced || t0) < (advanced ? 180_000 : 120_000) && Date.now() - t0 < 360_000) {
+  // "advanced" é renovado a cada nova procura depois do "Avançar" (o screen.js recarrega e procura até 4 vezes).
+  while (!line && Date.now() - (advanced || t0) < (advanced ? 180_000 : 120_000) && Date.now() - t0 < 600_000) {
     await wait(1500)
     await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')

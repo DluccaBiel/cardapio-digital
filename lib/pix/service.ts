@@ -26,6 +26,8 @@ export type PixAccount = {
   syncedAt: string | null
   rule: PixRule
   suggestion: Suggestion
+  /** Hora ("09:41") em que já saiu um Pix para esta conta HOJE (São Paulo); null = ainda não. Só um por dia. */
+  sentToday: string | null
 }
 
 type AccRow = Record<string, any>
@@ -76,11 +78,15 @@ export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<P
     liveLinks(db, ws),
     db.from('pix_rules').select('*').eq('workspace_id', ws),
     // Último valor enviado de cada conta: referência para a conta zerada que parou de gastar.
-    db.from('pix_topups').select('ad_account_id, amount').eq('workspace_id', ws).eq('status', 'enviado').order('sent_at', { ascending: false }).limit(500),
+    db.from('pix_topups').select('ad_account_id, amount, sent_at').eq('workspace_id', ws).eq('status', 'enviado').order('sent_at', { ascending: false }).limit(500),
   ])
   if (error) throw new Error('Falta atualizar o banco para usar o Abastecimento PIX.')
   const lastAmount = new Map<string, number>()
   for (const t of sent ?? []) if (!lastAmount.has(t.ad_account_id as string)) lastAmount.set(t.ad_account_id as string, Number(t.amount) || 0)
+  const dayStart = spDayStartIso()
+  const hhmm = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' })
+  const sentToday = new Map<string, string>()
+  for (const t of sent ?? []) if (t.sent_at && (t.sent_at as string) >= dayStart && !sentToday.has(t.ad_account_id as string)) sentToday.set(t.ad_account_id as string, hhmm.format(new Date(t.sent_at as string)))
   const LEVEL = { zerada: 0, baixo: 1, ok: 2, pos: 3 } as const
   return accs
     .filter((a) => a.is_watched && fundingLabel(a as never) === 'pix')
@@ -108,10 +114,11 @@ export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<P
         dailySpend: spend7d / 7,
         syncedAt: a.last_synced_at,
         rule,
+        sentToday: sentToday.get(a.id) ?? null,
         suggestion: suggest(rule, { balance, spend7d, prepaid, unbilled: Number(a.unbilled_amount) || 0, spendMonth: Number((a as { spend_month?: unknown }).spend_month) || 0, lastAmount: lastAmount.get(a.id) ?? null }),
       }
     })
-    .sort((x, y) => LEVEL[x.suggestion.level] - LEVEL[y.suggestion.level] || Number(y.suggestion.due) - Number(x.suggestion.due) || (x.suggestion.daysLeft ?? 999) - (y.suggestion.daysLeft ?? 999) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
+    .sort((x, y) => Number(Boolean(x.sentToday)) - Number(Boolean(y.sentToday)) || LEVEL[x.suggestion.level] - LEVEL[y.suggestion.level] || Number(y.suggestion.due) - Number(x.suggestion.due) || (x.suggestion.daysLeft ?? 999) - (y.suggestion.daysLeft ?? 999) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
 }
 
 /** Já saiu um Pix para esta conta HOJE (São Paulo)? Devolve a hora do envio ("09:41") ou null. Um abastecimento por conta por dia. */

@@ -94,12 +94,29 @@
   const add = await until(() => byText(document, /^Adicionar saldo$/i)[0] || (NO_PERM.test(document.body.innerText) ? 'perm' : null), 40_000)
   if (add === 'perm') return done('seu Facebook não tem permissão de PAGAMENTO nesta conta (a Meta mostra "Permissões necessárias"). Peça ao admin da conta para liberar "Gerenciar pagamentos"/controle total para você. Nada foi gerado.')
   if (!add) return done('não achei "Adicionar saldo" (login do Facebook?). Nada foi gerado.')
-  await until(() => /Fundos pré-pagos pendentes|Atividade de pagamento/i.test(document.body.innerText) || null, 6000)
-  await wait(1500) // a lista de pendentes chega depois do resto da página
+  // A lista de pendentes ("PIX: R$ 100,00") chega DEPOIS do resto da página — às vezes 10 s depois. ("Atividade de
+  // pagamento" também está no menu lateral, então não serve de sinal.) Espera o Pix do mesmo valor aparecer nos dados ou na tela.
+  const labelSeen = () => byText(document, /^PIX:\s*R\$\s?[\d.,]+$/i).some((e) => Math.abs(money(ownText(e)) - job.amount) < 0.005)
+  await until(() => pendingFromData() || labelSeen() || /Fundos pré-pagos pendentes/i.test(document.body.innerText), job.advanced ? 25_000 : 12_000)
+  await wait(1000)
   const old = pendingFromData() || await pendingLink()
   if (old) return openPay(old, `a Meta já tinha um Pix pendente de ${brl(job.amount)} nesta conta: lendo o código dele (nenhum Pix novo criado)…`)
-  // Página recarregada depois de um "Avançar" sem resposta: nunca gera outro.
-  if (job.advanced) return done('a Meta não mostrou o Pix depois de "Avançar" e ele não aparece nos pendentes. Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.')
+  // Página recarregada depois de um "Avançar" sem resposta: NUNCA gera outro. A Meta pode levar alguns minutos para pôr
+  // o Pix criado em "Fundos pré-pagos pendentes": recarrega e procura de novo até 4 vezes (≈ 3 min) antes de desistir.
+  if (job.advanced || job.lookOnly) {
+    const k = `uc-pix-reload-${job.id}`
+    const n = Number(sessionStorage.getItem(k) || 0)
+    if (n < (job.advanced ? 4 : 1)) {
+      sessionStorage.setItem(k, String(n + 1))
+      if (job.advanced) await chrome.runtime.sendMessage({ type: 'screenStep', step: 'avancou' }).catch(() => undefined) // ainda esperando a Meta
+      await wait(20_000)
+      location.reload()
+      return
+    }
+    return done(job.advanced
+      ? 'a Meta ainda não mostrou o Pix criado depois do "Avançar". Pode ter gerado um Pix: tento ler de novo em 15 min, sem criar outro.'
+      : 'o Pix da tentativa anterior ainda não aparece nos pendentes da Meta. Pode ter gerado um Pix: procuro de novo em 15 min (só crio outro depois de 3 h).')
+  }
   add.click()
   const dlg = await until(() => { const d = dialog(); return d && /Adicionar fundos/i.test(d.innerText) && d.querySelector('input') ? d : null }, 30_000)
   if (!dlg) return done('a janela "Adicionar fundos" não abriu. Nada foi gerado.')
