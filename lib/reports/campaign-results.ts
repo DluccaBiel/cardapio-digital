@@ -182,3 +182,44 @@ export function nodeResult(
   const cost = result > 0 && m.spend > 0 ? r2((m.spend / result) * (k === 'awareness' ? 1000 : 1)) : null
   return { result, cost }
 }
+
+// ============================================================================
+// Expectativa de ROAS por conversas iniciadas (campanhas de mensagens/engajamento com WhatsApp/Direct)
+// ============================================================================
+
+export type ConvScenario = { key: 'cauteloso' | 'provavel' | 'otimista'; label: string; rate: number; sales: number; revenue: number; roas: number }
+export type ConvEstimate = {
+  costPerConversation: number | null
+  /** Faturamento esperado por conversa = taxa × ticket. */
+  valuePerConversation: number
+  /** Custo máximo por conversa para empatar (ROAS 1). */
+  breakEvenCost: number
+  /** Taxa de fechamento mínima para empatar (%). null sem ticket. */
+  breakEvenRate: number | null
+  scenarios: ConvScenario[]
+}
+
+/**
+ * ESTIMATIVA (não é venda registrada): conversas × taxa de fechamento × ticket médio ÷ investimento.
+ * Três cenários em volta da taxa informada (metade, a própria, 1,5×, limitada a 100%).
+ */
+export function estimateConversationRoas(spend: number, conversations: number, ticket: number, ratePct: number): ConvEstimate {
+  const t = Math.max(0, Number(ticket) || 0)
+  const rate = Math.min(100, Math.max(0, Number(ratePct) || 0))
+  const conv = Math.max(0, Math.round(Number(conversations) || 0))
+  const s = Math.max(0, Number(spend) || 0)
+  const cpc = conv > 0 && s > 0 ? r2(s / conv) : null
+  const mk = (key: ConvScenario['key'], label: string, r: number): ConvScenario => {
+    const rr = Math.min(100, r)
+    const sales = Math.round(conv * (rr / 100) * 10) / 10
+    const revenue = r2(conv * (rr / 100) * t)
+    return { key, label, rate: Math.round(rr * 10) / 10, sales, revenue, roas: s > 0 ? r2(revenue / s) : 0 }
+  }
+  return {
+    costPerConversation: cpc,
+    valuePerConversation: r2((rate / 100) * t),
+    breakEvenCost: r2((rate / 100) * t),
+    breakEvenRate: t > 0 && cpc != null ? Math.round((cpc / t) * 1000) / 10 : null,
+    scenarios: [mk('cauteloso', 'Cauteloso', rate / 2), mk('provavel', 'Provável', rate), mk('otimista', 'Otimista', rate * 1.5)],
+  }
+}
