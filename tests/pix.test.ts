@@ -44,12 +44,18 @@ describe('travas antes do envio', () => {
 describe('valor sugerido e mensagem', () => {
   const acc = { balance: 40, spend7d: 140, prepaid: true, unbilled: 0 }
   it('completa 7 dias, de 10 em 10, e avisa com 3 dias', () => {
-    expect(suggest(DEFAULT_RULE, acc)).toEqual({ amount: 100, daysLeft: 2, due: true })
+    expect(suggest(DEFAULT_RULE, acc)).toEqual({ amount: 100, daysLeft: 2, due: true, level: 'baixo' })
     expect(suggest(DEFAULT_RULE, { ...acc, balance: 45 }).amount).toBe(100)
     expect(suggest({ ...DEFAULT_RULE, fixedAmount: 60 }, acc).amount).toBe(60)
     expect(suggest(DEFAULT_RULE, { ...acc, balance: 500 })).toMatchObject({ amount: 0, due: false })
     expect(suggest({ ...DEFAULT_RULE, active: false }, acc).due).toBe(false)
-    expect(suggest(DEFAULT_RULE, { balance: 0, spend7d: 70, prepaid: false, unbilled: 33 })).toEqual({ amount: 40, daysLeft: null, due: true })
+    expect(suggest(DEFAULT_RULE, { balance: 0, spend7d: 70, prepaid: false, unbilled: 33 })).toEqual({ amount: 40, daysLeft: null, due: true, level: 'pos' })
+    // Zerada: a conta para de gastar (7 dias = 0). Referência = gasto do mês; sem ele, o último Pix enviado.
+    expect(suggest(DEFAULT_RULE, { balance: 0, spend7d: 0, prepaid: true, unbilled: 0, spendMonth: 900 })).toMatchObject({ level: 'zerada', due: true, daysLeft: 0, amount: Math.ceil((900 / 30) * DEFAULT_RULE.targetDays / 10) * 10 })
+    expect(suggest(DEFAULT_RULE, { balance: 0, spend7d: 0, prepaid: true, unbilled: 0, lastAmount: 150 })).toMatchObject({ level: 'zerada', amount: 150 })
+    expect(suggest(DEFAULT_RULE, { balance: 0.4, spend7d: 0, prepaid: true, unbilled: 0 })).toMatchObject({ level: 'zerada', amount: 0 })
+    expect(suggest({ ...DEFAULT_RULE, fixedAmount: 300 }, { balance: 0, spend7d: 0, prepaid: true, unbilled: 0 })).toMatchObject({ level: 'zerada', amount: 300 })
+    expect(suggest(DEFAULT_RULE, { ...acc, balance: 500 }).level).toBe('ok')
   })
   it('saudação no horário de São Paulo', () => {
     expect(greeting(new Date('2026-12-03T14:59:00Z'))).toBe('Bom dia')

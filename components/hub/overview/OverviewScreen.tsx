@@ -500,9 +500,9 @@ export function OverviewScreen({
   const avgTicket = totalPurchases > 0 ? salesRevenue / totalPurchases : null
   const dailySpendTotal = clients.reduce((total, client) => total + (client.dailySpend ?? 0), 0)
   const endingSoon = clients
-    .filter((client) => client.termination && daysUntil(client.termination) >= 0 && daysUntil(client.termination) <= 14)
+    .filter((client) => client.termination && daysUntil(client.termination) >= -3 && daysUntil(client.termination) <= 14)
     .sort((a, b) => (a.termination ?? '').localeCompare(b.termination ?? ''))
-    .slice(0, 6)
+  const endingUrgent = endingSoon.filter((client) => daysUntil(client.termination!) <= RISK_DAYS).length
   const pendingCount = clients.filter((client) => client.routine.length < ROUTINES.length).length
 
   const update = (clientId: string, patch: Partial<MockClient>) => {
@@ -583,7 +583,9 @@ export function OverviewScreen({
     <div className="mx-auto w-full max-w-[1720px] px-4 pb-10 pt-5 sm:px-6 md:px-[30px] md:pt-[26px]">
       <h1 className="sr-only">Visão geral — {workspaceName}</h1>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5 xl:grid-cols-4">
+      {endingSoon.length > 0 && <EndingSoon clients={endingSoon} urgent={endingUrgent} onOpen={openClient} />}
+
+      <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
         <KpiCard
           label="Clientes ativos"
           value={String(activeClients)}
@@ -610,7 +612,7 @@ export function OverviewScreen({
         />
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 overflow-hidden rounded-[14px] border border-[#222225] bg-[#111113] xl:grid-cols-4">
         <MiniKpi label="Compras (pixel)" value={totalPurchases.toLocaleString('pt-BR')} sub="no mês, campanhas de vendas" />
         <MiniKpi label="Custo por compra" value={avgCpa == null ? '—' : formatBRL(avgCpa)} sub="gasto em vendas ÷ compras" />
         <MiniKpi label="Ticket médio" value={avgTicket == null ? '—' : formatBRL(avgTicket)} sub="valor de conversão ÷ compras" />
@@ -622,9 +624,9 @@ export function OverviewScreen({
           const count = clients.filter((c) => (c.health ?? 'ok') === h).length
           if (!count && h !== 'risk' && h !== 'ok') return null
           return (
-            <span key={h} className="inline-flex items-center gap-1.5 rounded-full border border-[#222225] bg-[#111113] px-3 py-1 text-[#CFCBC4]">
+            <span key={h} className="inline-flex items-center gap-1.5 rounded-full border border-[#222225] bg-[#111113] px-3 py-1 text-[#CFCBC4]" title={h === 'risk' ? 'Saldo baixo ou término próximo' : undefined}>
               <span className="h-2 w-2 rounded-full" style={{ background: HEALTH_COLOR[h], boxShadow: `0 0 8px ${HEALTH_COLOR[h]}` }} />
-              <b className="tabular-nums text-[#F7F5F1]">{count}</b> {h === 'risk' ? 'precisam de atenção (saldo baixo / término próximo)' : h === 'ok' ? 'tranquilos' : h === 'unlinked' ? 'contas sem cliente' : 'sem conta'}
+              <b className="tabular-nums text-[#F7F5F1]">{count}</b> {h === 'risk' ? 'precisam de atenção' : h === 'ok' ? 'tranquilos' : h === 'unlinked' ? 'contas sem cliente' : 'sem conta'}
             </span>
           )
         })}
@@ -640,28 +642,6 @@ export function OverviewScreen({
           </span>
         )}
       </div>
-
-      {endingSoon.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[#8E8A86]">Encerram em breve:</span>
-          {endingSoon.map((client) => {
-            const d = daysUntil(client.termination!)
-            return (
-              <button
-                key={client.id}
-                type="button"
-                onClick={() => openClient(client)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1',
-                  d <= RISK_DAYS ? 'border-[#FF3B47]/50 bg-[#FF3B47]/10 text-[#FFB3B8]' : 'border-[#222225] bg-[#111113] text-[#CFCBC4]',
-                )}
-              >
-                <b className="text-[#F7F5F1]">{client.name}</b> {d === 0 ? 'hoje' : `em ${d}d`} · {shortDate(client.termination)}
-              </button>
-            )
-          })}
-        </div>
-      )}
 
       <div className="mt-5 flex flex-col gap-4 xl:mt-6 xl:flex-row xl:items-start xl:justify-between">
         <div>
@@ -1515,25 +1495,80 @@ function TerminationCell({ client }: { client: MockClient }) {
 
 function MiniKpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <section className="rounded-[8px] border border-[#222225] bg-[#111113] px-5 py-4">
-      <p className="text-[10px] font-bold font-mono uppercase tracking-[0.13em] text-[#8E8A86]">{label}</p>
-      <p className="mt-1.5 font-display text-[28px] leading-none tracking-[0.01em] text-[#F7F5F1]">{value}</p>
-      <p className="mt-1.5 text-[11px] text-[#86827D]">{sub}</p>
+    <section className="border-b border-r border-[#1C1C1F] px-4 py-3.5 md:px-5 [&:nth-child(2n)]:border-r-0 xl:border-b-0 xl:[&:nth-child(2n)]:border-r xl:last:border-r-0" title={sub}>
+      <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.13em] text-[#8E8A86]">{label}</p>
+      <p className="mt-1 font-display text-[22px] leading-none tracking-[0.01em] text-[#F7F5F1] md:text-[26px]">{value}</p>
+      <p className="mt-1 hidden truncate text-[11px] text-[#6E6A66] md:block">{sub}</p>
     </section>
   )
 }
 
 function KpiCard({ label, value, sub, icon }: { label: string; value: string; sub: string; icon: React.ReactNode }) {
   return (
-    <section className="rounded-[8px] border border-[#222225] bg-[#111113] p-6 md:p-7">
+    <section className="relative overflow-hidden rounded-[14px] border border-[#222225] bg-[linear-gradient(180deg,#141417_0%,#101012_100%)] p-4 md:p-5">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[11px] font-bold font-mono uppercase tracking-[0.13em] text-[#8E8A86]">{label}</p>
-        <span className="flex h-9 w-9 items-center justify-center rounded-[5px] border border-[#222225] bg-[#0B0B0C] text-[#D7141F]" aria-hidden="true">
+        <p className="font-mono text-[10px] font-bold uppercase tracking-[0.13em] text-[#8E8A86] md:text-[11px]">{label}</p>
+        <span className="hidden h-8 w-8 items-center justify-center rounded-full border border-[#222225] bg-[#0B0B0C] text-[#D7141F] sm:flex" aria-hidden="true">
           {icon}
         </span>
       </div>
-      <p className="mt-3 font-display text-[44px] leading-none tracking-[0.01em] text-[#F7F5F1]">{value}</p>
-      <p className="mt-2 text-[12px] text-[#86827D]">{sub}</p>
+      <p className="mt-2 font-display text-[28px] leading-none tracking-[0.01em] text-[#F7F5F1] md:text-[38px]">{value}</p>
+      <p className="mt-1.5 line-clamp-2 text-[11px] text-[#86827D] md:text-[12px]">{sub}</p>
+    </section>
+  )
+}
+
+/** Painel fixo no topo: contas que terminam em até 14 dias (ou já passaram há até 3) — para não esquecer de alterar. */
+function EndingSoon({ clients, urgent, onOpen }: { clients: MockClient[]; urgent: number; onOpen: (client: MockClient) => void }) {
+  const [all, setAll] = useState(false)
+  const list = all ? clients : clients.slice(0, 8)
+  return (
+    <section
+      aria-label="Contas que encerram em breve"
+      className={cn(
+        'relative mb-4 overflow-hidden rounded-[16px] border p-3.5 md:p-4',
+        urgent ? 'border-[#FF3B47]/55 bg-[linear-gradient(90deg,rgba(255,59,71,0.14)_0%,rgba(17,17,19,1)_55%)]' : 'border-[#FBBF24]/40 bg-[linear-gradient(90deg,rgba(251,191,36,0.10)_0%,rgba(17,17,19,1)_55%)]',
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2.5 text-[14px] font-bold text-[#F7F5F1]">
+          <span className={cn('uc-lamp', urgent ? 'uc-lamp-blink text-[#FF3B47]' : 'uc-lamp-soft text-[#FBBF24]')} />
+          Encerram em breve
+          <span className={cn('rounded-full px-2 py-0.5 font-mono text-[11px]', urgent ? 'bg-[#FF3B47] text-white' : 'bg-[#FBBF24] text-[#1A1407]')}>{clients.length}</span>
+        </p>
+        <p className="text-[12px] text-[#AFAAA3]">{urgent ? `${urgent} em até ${RISK_DAYS} dias — altere o término ou a verba antes que parem.` : 'Altere o término ou a verba antes que parem.'}</p>
+      </div>
+      <div className="-mx-3.5 mt-3 flex gap-2 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none] md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-0 lg:grid-cols-4">
+        {list.map((client) => {
+          const d = daysUntil(client.termination!)
+          const tone = d < 0 ? '#8E8A86' : d <= 1 ? '#FF3B47' : d <= RISK_DAYS ? '#FF6A3D' : d <= 7 ? '#FBBF24' : '#AFAAA3'
+          return (
+            <button
+              key={client.id}
+              type="button"
+              onClick={() => onOpen(client)}
+              className="group flex min-w-[220px] items-center gap-3 rounded-[12px] border border-[#2A2A2E] bg-[#0B0B0C]/80 px-3 py-2.5 text-left transition hover:border-[#D7141F]/60 md:min-w-0"
+            >
+              <span className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full border-2 font-display leading-none" style={{ borderColor: tone, color: tone }}>
+                <span className="text-[16px]">{d < 0 ? '!' : d}</span>
+                <span className="font-mono text-[7.5px] uppercase tracking-[0.08em]">{d < 0 ? 'passou' : d === 1 ? 'dia' : 'dias'}</span>
+              </span>
+              <span className="min-w-0 flex-1">
+                <b className="block truncate text-[13px] text-[#F7F5F1]">{client.name}</b>
+                <span className="block text-[11px]" style={{ color: tone }}>
+                  {d < 0 ? `Terminou ${shortDate(client.termination)}` : d === 0 ? 'Termina hoje' : `Termina ${shortDate(client.termination)}`}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full border border-[#2A2A2E] px-2.5 py-1 text-[11px] font-semibold text-[#DAD6CF] group-hover:border-[#D7141F] group-hover:text-white">Alterar</span>
+            </button>
+          )
+        })}
+      </div>
+      {clients.length > 8 && (
+        <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 text-[12px] font-semibold text-[#FF8A90] hover:underline">
+          {all ? 'Mostrar menos' : `Ver todos (${clients.length})`}
+        </button>
+      )}
     </section>
   )
 }
