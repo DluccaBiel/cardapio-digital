@@ -80,19 +80,33 @@ export function daysText(days: number[] | null): string {
   return d.map((x) => WEEKDAYS[x]).join(', ')
 }
 
-export type Suggestion = { amount: number; daysLeft: number | null; due: boolean }
+/** zerada = pré-paga sem saldo · baixo = acaba em até `lowDays` · ok = em dia · pos = pós-paga. */
+export type PixLevel = 'zerada' | 'baixo' | 'ok' | 'pos'
+export type Suggestion = { amount: number; daysLeft: number | null; due: boolean; level: PixLevel }
 
-/** Valor sugerido: fixo, se cadastrado; senão completa `targetDays` de gasto, de 10 em 10 reais. */
-export function suggest(rule: PixRule, acc: { balance: number; spend7d: number; prepaid: boolean; unbilled: number }): Suggestion {
+/** Saldo abaixo disto conta como zerado (centavos que sobram não seguram anúncio). */
+export const ZERO_BALANCE = 1
+
+/**
+ * Valor sugerido: fixo, se cadastrado; senão completa `targetDays` de gasto, de 10 em 10 reais.
+ * Conta zerada para de gastar (gasto de 7 dias = 0): aí a referência é o gasto do mês ou o último Pix enviado.
+ */
+export function suggest(rule: PixRule, acc: { balance: number; spend7d: number; prepaid: boolean; unbilled: number; spendMonth?: number; lastAmount?: number | null }): Suggestion {
   const daily = Math.max(0, acc.spend7d) / 7
   // Conta pós-paga marcada como Pix não tem saldo: o valor é o que está a pagar.
   if (!acc.prepaid) {
     const amount = rule.fixedAmount ?? Math.ceil(Math.max(0, acc.unbilled) / 10) * 10
-    return { amount, daysLeft: null, due: rule.active && acc.unbilled > 0 }
+    return { amount, daysLeft: null, due: rule.active && acc.unbilled > 0, level: 'pos' }
   }
-  const daysLeft = daily > 0 ? Math.max(0, acc.balance) / daily : null
-  const need = Math.ceil(Math.max(0, daily * rule.targetDays - acc.balance) / 10) * 10
-  return { amount: rule.fixedAmount ?? need, daysLeft, due: rule.active && daysLeft !== null && daysLeft <= rule.lowDays }
+  const round10 = (n: number) => Math.ceil(Math.max(0, n) / 10) * 10
+  if (acc.balance < ZERO_BALANCE) {
+    const ref = daily > 0 ? daily : Math.max(0, acc.spendMonth ?? 0) / 30
+    const amount = rule.fixedAmount ?? (ref > 0 ? round10(ref * rule.targetDays - Math.max(0, acc.balance)) : round10(acc.lastAmount ?? 0))
+    return { amount, daysLeft: 0, due: rule.active, level: 'zerada' }
+  }
+  const daysLeft = daily > 0 ? acc.balance / daily : null
+  const due = rule.active && daysLeft !== null && daysLeft <= rule.lowDays
+  return { amount: rule.fixedAmount ?? round10(daily * rule.targetDays - acc.balance), daysLeft, due, level: due ? 'baixo' : 'ok' }
 }
 
 /** Bom dia até 11h59, Boa tarde até 17h59, Boa noite depois (São Paulo). */

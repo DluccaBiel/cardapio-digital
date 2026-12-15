@@ -7,8 +7,25 @@
  *
  * Todas as chamadas usam appsecret_proof (authParams) e só seguem paging.next da própria Graph API.
  */
-import { authParams, graphBase, graphGet, graphVersion, isGraphUrl } from './graph'
-import { classifyCampaign, type Kind } from '../reports/blocks'
+import { createHash } from 'node:crypto'
+import { authParams, graphBase, graphGet as graphGetRaw, graphVersion, isGraphUrl } from './graph'
+
+// Memória curta das leituras da Meta (só GET, só no servidor): abrir/voltar à tela, trocar de aba ou dois
+// pedidos iguais ao mesmo tempo não vão de novo à Meta. A chave é o hash da URL (o token nunca fica guardado à vista).
+const MEMO_MS = 90_000
+const memo = new Map<string, { at: number; p: Promise<unknown> }>()
+function graphGet<T = any>(url: string): Promise<T> {
+  const key = createHash('sha256').update(url).digest('base64url')
+  const now = Date.now()
+  const hit = memo.get(key)
+  if (hit && now - hit.at < MEMO_MS) return hit.p as Promise<T>
+  const p = graphGetRaw<T>(url)
+  memo.set(key, { at: now, p })
+  p.catch(() => memo.delete(key))
+  if (memo.size > 400) for (const [k, v] of memo) if (now - v.at >= MEMO_MS || memo.size > 300) memo.delete(k)
+  return p
+}
+import { classifyCampaign, creativeInfo, isSmallThumb, type Kind, type RawCreative } from '../reports/blocks'
 
 type ActionValue = { action_type: string; value: string }
 
@@ -206,6 +223,8 @@ export type StructNode = {
   /** Tipo de resultado pelo objetivo + metas/destinos dos conjuntos (conjuntos e anúncios herdam da campanha). */
   kind?: Kind
   thumbnail?: string | null
+  /** Link para ver o anúncio (prévia da Meta, post do Instagram ou do Facebook). */
+  link?: string | null
   accountId: string
   metrics: Metrics
   children?: StructNode[]
@@ -213,7 +232,54 @@ export type StructNode = {
 
 type RawCampaign = { id: string; name?: string; effective_status?: string; daily_budget?: string; lifetime_budget?: string; objective?: string; start_time?: string; stop_time?: string }
 type RawAdset = RawCampaign & { campaign_id?: string; end_time?: string; optimization_goal?: string; destination_type?: string }
-type RawAd = { id: string; name?: string; effective_status?: string; adset_id?: string; campaign_id?: string; creative?: { thumbnail_url?: string; image_url?: string } }
+type RawAd = { id: string; name?: string; effective_status?: string; adset_id?: string; campaign_id?: string; preview_shareable_link?: string; creative?: RawCreative }
+
+// Campos do anúncio: imagem ORIGINAL (não a miniatura de 64 px) + link para ver o anúncio. Se a Meta recusar algum
+// campo para a conta, cai para a lista simples (o painel nunca fica sem anúncios por causa da imagem).
+const AD_FIELDS_FULL =
+  'id,name,adset_id,campaign_id,effective_status,preview_shareable_link,creative{id,thumbnail_url,image_url,object_type,video_id,instagram_permalink_url,effective_object_story_id,object_story_spec{video_data{video_id,image_url},link_data{picture,child_attachments}},asset_feed_spec{videos{video_id,thumbnail_url},images{url}}}'
+const AD_FIELDS_BASIC = 'id,name,adset_id,campaign_id,effective_status,creative{id,thumbnail_url,image_url}'
+
+/** Miniatura grande (1080 px) direto no nó do criativo — lida pelo anúncio a Meta ignora o tamanho. Máx. 40 por conta, 8 por vez. */
+async function bigThumbs(token: string, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const queue = [...new Set(ids)].filter((id) => /^\d+$/.test(id)).slice(0, 40)
+  await Promise.all(
+    Array.from({ length: Math.min(8, queue.length) }, async () => {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        try {
+          const c = await graphGet<{ thumbnail_url?: string }>(`${G()}/${id}?${authParams(token, { fields: 'thumbnail_url', thumbnail_width: '1080', thumbnail_height: '1080' })}`)
+          const url = safeImage(c.thumbnail_url)
+          if (url) out.set(id, url)
+        } catch {
+          // fica com a imagem que já tinha
+        }
+      }
+    }),
+  )
+  return out
+}
+
+/** Anúncios da conta com imagem em boa qualidade e link de visualização. */
+async function fetchAds(token: string, actId: string): Promise<(RawAd & { image: string | null; link: string | null })[]> {
+  let ads: RawAd[]
+  try {
+    ads = await listAll<RawAd>(`${G()}/${actId}/ads?${authParams(token, { fields: AD_FIELDS_FULL, limit: '200' })}`, 5)
+  } catch {
+    ads = await listAll<RawAd>(`${G()}/${actId}/ads?${authParams(token, { fields: AD_FIELDS_BASIC, limit: '300' })}`, 5)
+  }
+  const rows = ads.map((ad) => {
+    const info = creativeInfo(ad.creative, ad.preview_shareable_link)
+    return { ...ad, image: info.thumbnail, link: info.link, small: isSmallThumb(ad.creative, info.thumbnail) }
+  })
+  // Só os ativos primeiro (são os que aparecem em destaque); o resto fica com o que veio.
+  const need = rows.filter((r) => r.small && r.creative?.id).sort((a, b) => Number(b.effective_status === 'ACTIVE') - Number(a.effective_status === 'ACTIVE'))
+  if (need.length) {
+    const big = await bigThumbs(token, need.map((r) => r.creative!.id!))
+    for (const r of rows) if (r.small && r.creative?.id && big.has(r.creative.id)) r.image = big.get(r.creative.id)!
+  }
+  return rows
+}
 
 const money = (cents: string | undefined, suffix: string) => (cents && /^\d+$/.test(cents) && cents !== '0' ? `R$ ${(Number(cents) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${suffix}` : null)
 const budgetOf = (r: { daily_budget?: string; lifetime_budget?: string }) => money(r.daily_budget, '/dia') ?? money(r.lifetime_budget, ' total')
@@ -235,7 +301,7 @@ export async function fetchStructure(token: string, actId: string, since: string
   const [campaigns, adsets, ads, insights] = await Promise.all([
     listAll<RawCampaign>(`${G()}/${actId}/campaigns?${authParams(token, { fields: 'id,name,effective_status,daily_budget,lifetime_budget,objective,start_time,stop_time', limit: '200' })}`, 5),
     listAll<RawAdset>(`${G()}/${actId}/adsets?${authParams(token, { fields: 'id,name,campaign_id,effective_status,daily_budget,lifetime_budget,start_time,end_time,optimization_goal,destination_type', limit: '300' })}`, 5),
-    listAll<RawAd>(`${G()}/${actId}/ads?${authParams(token, { fields: 'id,name,adset_id,campaign_id,effective_status,creative{thumbnail_url,image_url}', limit: '300', thumbnail_width: '160', thumbnail_height: '160' })}`, 5),
+    fetchAds(token, actId),
     listAll<RawInsight>(`${G()}/${actId}/insights?${authParams(token, { level: 'ad', fields: `ad_id,${INSIGHT_FIELDS}`, time_range: range, limit: '500' })}`, 6),
   ])
 
@@ -254,7 +320,8 @@ export async function fetchStructure(token: string, actId: string, since: string
       budget: null,
       start: null,
       end: null,
-      thumbnail: safeImage(ad.creative?.thumbnail_url) ?? safeImage(ad.creative?.image_url),
+      thumbnail: ad.image,
+      link: ad.link,
       accountId: actId,
       metrics: finalize(base),
     }

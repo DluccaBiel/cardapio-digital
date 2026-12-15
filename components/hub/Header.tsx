@@ -10,7 +10,6 @@ import {
   Building2,
   Check,
   ChevronDown,
-  Clock,
   Menu,
   RefreshCw,
   Search,
@@ -101,10 +100,6 @@ export function Header({
           <img src={brand.logos.mark} alt="" width={34} height={34} className="h-[32px] w-[32px] rounded-[7px] sm:hidden" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={brand.logos.logoWhite} alt="" width={150} height={26} className="hidden h-[22px] w-auto transition-transform duration-300 group-hover:translate-x-0.5 sm:block md:h-[30px]" />
-          <span className="hidden flex-col border-l border-[#2A2A2E] pl-3 font-mono text-[9px] uppercase leading-[1.5] tracking-[0.22em] text-[#8E8A86] lg:flex">
-            <span>{brand.tagline}</span>
-            <span className="text-[#55555C]">Hub</span>
-          </span>
         </Link>
 
         <div className="h-9 w-px rotate-[14deg] bg-[#2A2A2E] max-md:hidden" aria-hidden="true" />
@@ -163,21 +158,12 @@ export function Header({
 
       <div className="flex shrink-0 items-center gap-2 xl:gap-3">
         {role !== 'colaborador' && (<>
-        <div className="hidden items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] lg:flex">
-          {live ? (
-            <>
-              <span className="h-[7px] w-[7px] animate-uc-pulse rounded-full bg-[#34D399] shadow-[0_0_10px_rgba(52,211,153,0.7)]" aria-hidden="true" />
-              <Clock size={13} strokeWidth={1.8} className="text-[#86827D]" />
-              <span className="text-[#ADA8A1]">Ao vivo · há instantes</span>
-            </>
-          ) : (
-            <>
-              <span className="h-[7px] w-[7px] rounded-full bg-[#55555C]" aria-hidden="true" />
-              <Clock size={13} strokeWidth={1.8} className="text-[#86827D]" />
-              <span className="text-[#86827D]">Extensões offline</span>
-            </>
-          )}
-        </div>
+        {live && (
+          <div className="hidden items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] lg:flex">
+            <span className="h-[7px] w-[7px] animate-uc-pulse rounded-full bg-[#34D399] shadow-[0_0_10px_rgba(52,211,153,0.7)]" aria-hidden="true" />
+            <span className="text-[#ADA8A1]">Ao vivo</span>
+          </div>
+        )}
 
         <div className="relative">
           <button

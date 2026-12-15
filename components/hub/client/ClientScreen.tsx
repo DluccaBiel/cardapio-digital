@@ -138,6 +138,47 @@ function StatusPill({ status }: { status: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// memória das leituras (só no navegador; guarda só os números já mostrados, nunca token)
+// ---------------------------------------------------------------------------
+const CACHE_MS = 10 * 60_000
+const mem = new Map<string, { at: number; v: unknown }>()
+function cacheGet<T>(key: string): T | null {
+  const hit = mem.get(key)
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.v as T
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(`uc:${key}`)
+    if (!raw) return null
+    const { at, v } = JSON.parse(raw) as { at: number; v: T }
+    if (Date.now() - at > CACHE_MS) return null
+    mem.set(key, { at, v })
+    return v
+  } catch {
+    return null
+  }
+}
+function cacheSet(key: string, v: unknown) {
+  const at = Date.now()
+  mem.set(key, { at, v })
+  try {
+    window.sessionStorage.setItem(`uc:${key}`, JSON.stringify({ at, v }))
+  } catch {
+    // cheio: fica só na memória
+  }
+}
+function cacheClear(prefix: string) {
+  for (const k of [...mem.keys()]) if (k.startsWith(prefix)) mem.delete(k)
+  try {
+    for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+      const k = window.sessionStorage.key(i)
+      if (k?.startsWith(`uc:${prefix}`)) window.sessionStorage.removeItem(k)
+    }
+  } catch {
+    // sem sessionStorage
+  }
+}
+
+// ---------------------------------------------------------------------------
 // tela
 // ---------------------------------------------------------------------------
 export function ClientScreen({ ws, header, canSync, canShare = false, initialTab }: { ws: string; header: ClientHeader; canSync: boolean; canShare?: boolean; initialTab: Tab }) {
@@ -146,18 +187,21 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
   const [period, setPeriod] = useState<Period>({ preset: '7d' })
   const [customSince, setCustomSince] = useState(spToday(-14))
   const [customUntil, setCustomUntil] = useState(spToday(-1))
+  const [customOpen, setCustomOpen] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [nonce, setNonce] = useState(0)
 
+  const periodKey = JSON.stringify(period)
+  const hasAccounts = header.accounts.length > 0
+  const keyOf = (kind: 'm' | 's') => `${ws}|${header.id}|${periodKey}|${kind}`
+
+  // O que já foi lido aparece na hora (memória da aba + sessionStorage por 10 min) enquanto a Meta é consultada de novo.
   const [metrics, setMetrics] = useState<MetricsResult | null>(null)
   const [structure, setStructure] = useState<StructureResult | null>(null)
   const [loadingMetrics, setLoadingMetrics] = useState(false)
   const [loadingStructure, setLoadingStructure] = useState(false)
-
-  const periodKey = JSON.stringify(period)
-  const hasAccounts = header.accounts.length > 0
 
   useEffect(() => {
     if (!toast) return
@@ -173,42 +217,62 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
     window.history.replaceState(null, '', url.toString())
   }, [tab])
 
-  // Métricas: recarrega ao mudar o período.
-  useEffect(() => {
-    if (!hasAccounts || tab !== 'metricas') return
-    let alive = true
-    setLoadingMetrics(true)
-    clientMetricsAction(ws, header.id, period).then((res) => {
-      if (!alive) return
-      setMetrics(res)
-      setLoadingMetrics(false)
-    })
-    return () => {
-      alive = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ws, header.id, periodKey, tab, hasAccounts, nonce])
-
-  // Estrutura (campanhas + criativos): uma leitura por período.
-  const loadStructure = useCallback(() => {
+  const loadMetrics = useCallback(() => {
     if (!hasAccounts) return () => undefined
     let alive = true
-    setLoadingStructure(true)
-    clientStructureAction(ws, header.id, period).then((res) => {
-      if (!alive) return
-      setStructure(res)
-      setLoadingStructure(false)
-    })
+    const key = keyOf('m')
+    const cached = cacheGet<MetricsResult>(key)
+    setMetrics(cached)
+    setLoadingMetrics(!cached)
+    clientMetricsAction(ws, header.id, period)
+      .then((res) => {
+        if (res.ok || !cached) cacheSet(key, res)
+        if (alive) setMetrics(res.ok || !cached ? res : cached)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoadingMetrics(false)
+      })
     return () => {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws, header.id, periodKey, hasAccounts, nonce])
 
+  const loadStructure = useCallback(() => {
+    if (!hasAccounts) return () => undefined
+    let alive = true
+    const key = keyOf('s')
+    const cached = cacheGet<StructureResult>(key)
+    setStructure(cached)
+    setLoadingStructure(!cached)
+    clientStructureAction(ws, header.id, period)
+      .then((res) => {
+        if (res.ok || !cached) cacheSet(key, res)
+        if (alive) setStructure(res.ok || !cached ? res : cached)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoadingStructure(false)
+      })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ws, header.id, periodKey, hasAccounts, nonce])
+
+  // As duas leituras saem juntas ao abrir/mudar o período (a aba aberta primeiro): trocar de aba não espera a Meta.
   useEffect(() => {
-    if (tab === 'metricas') return
-    return loadStructure()
-  }, [tab, loadStructure])
+    const first = tab === 'metricas' ? loadMetrics : loadStructure
+    const second = tab === 'metricas' ? loadStructure : loadMetrics
+    const stopA = first()
+    const stopB = second()
+    return () => {
+      stopA()
+      stopB()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadMetrics, loadStructure])
 
   const health = clientHealth({ accountsCount: header.accounts.length, balance: header.balance, daysLeft: header.daysLeft, termination: header.endsAt })
 
@@ -219,14 +283,14 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
     if (!res.ok) return setToast(res.error)
     setToast(`${res.total} ${pl(res.total, 'conta')} ${pl(res.total, 'sincronizada')}${res.created ? ` · ${res.created} ${pl(res.created, 'nova')}` : ''}.`)
     router.refresh()
-    setMetrics(null)
-    setStructure(null)
+    cacheClear(`${ws}|${header.id}|`)
     setNonce((v) => v + 1)
   }
 
   const applyCustom = () => {
     if (!customSince || !customUntil || customSince > customUntil) return setToast('Escolha um início anterior ou igual ao fim.')
     setPeriod({ preset: 'custom', since: customSince, until: customUntil })
+    setCustomOpen(false)
   }
 
   const adsManager = header.accounts[0] ? `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${header.accounts[0].id.replace(/^act_/, '')}` : null
@@ -238,12 +302,12 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
         <ArrowLeft size={14} /> Visão geral
       </Link>
 
-      <section className="uc-cut relative mt-3 overflow-hidden rounded-[10px] border border-[#222225] bg-[#111113] p-5 md:p-7" style={{ ['--cut' as string]: '22px' }}>
+      <section className="uc-cut relative mt-3 overflow-hidden rounded-[14px] border border-[#222225] bg-[#111113] p-4 md:p-7" style={{ ['--cut' as string]: '22px' }}>
         <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px]" style={{ background: `linear-gradient(90deg, ${HEALTH_COLOR[health.health]}, transparent 70%)` }} />
         <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="uc-title truncate text-[30px] leading-none text-[#F7F5F1] md:text-[42px]">{header.name}</h1>
+              <h1 className="uc-title min-w-0 break-words text-[26px] leading-none text-[#F7F5F1] md:truncate md:text-[42px]">{header.name}</h1>
               <span
                 className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.08em]"
                 style={{ borderColor: `${HEALTH_COLOR[health.health]}66`, color: HEALTH_COLOR[health.health], background: `${HEALTH_COLOR[health.health]}14` }}
@@ -259,7 +323,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
             </p>
           </div>
 
-          <div className="flex flex-wrap items-stretch gap-2">
+          <div className="grid grid-cols-2 items-stretch gap-2 sm:flex sm:flex-wrap">
             <InfoChip
               Icon={Wallet}
               label={header.balance !== null && header.balance < 0 ? 'Saldo devedor' : 'Saldo'}
@@ -278,7 +342,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
                 href={adsManager}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-4 text-[12px] font-semibold text-[#DAD6CF] no-underline hover:border-[#D7141F]/50 hover:text-white hover:no-underline"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-4 text-[12px] font-semibold text-[#DAD6CF] no-underline hover:border-[#D7141F]/50 hover:text-white hover:no-underline"
               >
                 <ExternalLink size={14} /> Gerenciador
               </a>
@@ -287,7 +351,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
               <button
                 type="button"
                 onClick={() => setSharing(true)}
-                className="inline-flex items-center gap-2 rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-4 py-2.5 text-[12px] font-semibold text-[#DAD6CF] hover:border-[#D7141F]/50 hover:text-white"
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-4 py-2.5 text-[12px] font-semibold text-[#DAD6CF] hover:border-[#D7141F]/50 hover:text-white"
               >
                 Link do cliente
               </button>
@@ -297,7 +361,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
                 type="button"
                 onClick={runSync}
                 disabled={syncing}
-                className="inline-flex items-center gap-2 rounded-[8px] bg-[#D7141F] px-4 py-2.5 text-[12px] font-bold uppercase tracking-[0.06em] text-white shadow-[0_0_28px_-8px_rgba(215,20,31,0.9)] transition hover:bg-[#F0333D] disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-[#D7141F] px-4 py-2.5 text-[12px] font-bold uppercase tracking-[0.06em] text-white shadow-[0_0_28px_-8px_rgba(215,20,31,0.9)] transition hover:bg-[#F0333D] disabled:opacity-60"
               >
                 <RefreshCw size={14} className={cn(syncing && 'animate-spin')} /> {syncing ? 'Sincronizando…' : 'Sincronizar'}
               </button>
@@ -340,35 +404,63 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
 
         <div className="min-w-0">
           {/* período */}
-          <div className="flex flex-col gap-3 rounded-[10px] border border-[#222225] bg-[#111113] p-3 md:flex-row md:items-center md:justify-between">
-            <p className="flex items-center gap-2 px-1 text-[13px] font-semibold text-[#ECE9E3]">
-              <CalendarDays size={15} className="text-[#D7141F]" /> Período de análise
-              {metrics?.ok && tab === 'metricas' && <span className="font-mono text-[11px] font-normal text-[#F0333D]">{rangeLabel(metrics.range)}</span>}
-              {structure?.ok && tab !== 'metricas' && <span className="font-mono text-[11px] font-normal text-[#F0333D]">{rangeLabel(structure.range)}</span>}
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {PRESETS.map((p) => {
-                const active = period.preset === p.id || (p.id === 'custom' && period.preset === 'custom')
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => (p.id === 'custom' ? applyCustom() : setPeriod({ preset: p.id }))}
-                    className={cn(
-                      'rounded-[7px] border px-3 py-1.5 text-[12px] font-semibold transition',
-                      active ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] bg-[#0B0B0C] text-[#AFAAA3] hover:border-[#D7141F]/50 hover:text-white',
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                )
-              })}
-              <span className="flex items-center gap-1 rounded-[7px] border border-[#2A2A2E] bg-[#0B0B0C] px-2 py-1">
-                <input aria-label="Data inicial do período" type="date" value={customSince} max={spToday(0)} onChange={(e) => setCustomSince(e.target.value)} className="mb-0 h-7 w-[124px] border-0 bg-transparent p-0 font-mono text-[11px] text-[#ECE9E3] [color-scheme:dark] focus:ring-0" />
-                <span className="text-[#6E6A66]">→</span>
-                <input aria-label="Data final do período" type="date" value={customUntil} max={spToday(0)} onChange={(e) => setCustomUntil(e.target.value)} className="mb-0 h-7 w-[124px] border-0 bg-transparent p-0 font-mono text-[11px] text-[#ECE9E3] [color-scheme:dark] focus:ring-0" />
-              </span>
+          <div className="rounded-[14px] border border-[#222225] bg-[#111113] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-2 px-1 text-[13px] font-semibold text-[#ECE9E3]">
+                <CalendarDays size={15} className="text-[#D7141F]" /> Período
+                {metrics?.ok && tab === 'metricas' && <span className="font-mono text-[11px] font-normal text-[#F0333D]">{rangeLabel(metrics.range)}</span>}
+                {structure?.ok && tab !== 'metricas' && <span className="font-mono text-[11px] font-normal text-[#F0333D]">{rangeLabel(structure.range)}</span>}
+              </p>
+              {(tab === 'metricas' ? loadingMetrics && metrics : loadingStructure && structure) && (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-[#8E8A86]">
+                  <RefreshCw size={11} className="animate-spin" /> Atualizando
+                </span>
+              )}
             </div>
+            <div className="-mx-3 mt-2.5 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] md:mx-0 md:flex-wrap md:overflow-visible md:px-0">
+              {PRESETS.filter((p) => p.id !== 'custom').map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setPeriod({ preset: p.id })
+                    setCustomOpen(false)
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition',
+                    period.preset === p.id ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] bg-[#0B0B0C] text-[#AFAAA3] hover:border-[#D7141F]/50 hover:text-white',
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-expanded={customOpen}
+                onClick={() => setCustomOpen((v) => !v)}
+                className={cn(
+                  'shrink-0 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition',
+                  period.preset === 'custom' || customOpen ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] bg-[#0B0B0C] text-[#AFAAA3] hover:border-[#D7141F]/50 hover:text-white',
+                )}
+              >
+                Personalizado
+              </button>
+            </div>
+            {customOpen && (
+              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:items-end">
+                <label className="min-w-0 text-[11px] text-[#8E8A86]">
+                  De
+                  <input type="date" value={customSince} max={spToday(0)} onChange={(e) => setCustomSince(e.target.value)} className="mb-0 mt-1 block h-10 w-full min-w-0 rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-3 font-mono text-[13px] text-[#ECE9E3] [color-scheme:dark] focus:border-[#D7141F] focus:ring-0 sm:w-[170px]" />
+                </label>
+                <label className="min-w-0 text-[11px] text-[#8E8A86]">
+                  Até
+                  <input type="date" value={customUntil} max={spToday(0)} onChange={(e) => setCustomUntil(e.target.value)} className="mb-0 mt-1 block h-10 w-full min-w-0 rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-3 font-mono text-[13px] text-[#ECE9E3] [color-scheme:dark] focus:border-[#D7141F] focus:ring-0 sm:w-[170px]" />
+                </label>
+                <button type="button" onClick={applyCustom} className="col-span-2 h-10 rounded-full bg-[#D7141F] px-5 text-[12px] font-bold text-white hover:bg-[#F0333D] sm:col-span-1">
+                  Aplicar
+                </button>
+              </div>
+            )}
           </div>
 
           {!hasAccounts ? (
@@ -390,7 +482,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
 
 function InfoChip({ Icon, label, value, sub, danger }: { Icon: typeof Wallet; label: string; value: string; sub?: string; danger?: boolean }) {
   return (
-    <div className={cn('flex items-center gap-3 rounded-[8px] border px-3.5 py-2', danger ? 'border-[#FF3B47]/45 bg-[#FF3B47]/[0.07]' : 'border-[#222225] bg-[#0B0B0C]')}>
+    <div className={cn('flex min-w-0 items-center gap-3 rounded-[12px] border px-3 py-2 sm:px-3.5', danger ? 'border-[#FF3B47]/45 bg-[#FF3B47]/[0.07]' : 'border-[#222225] bg-[#0B0B0C]')}>
       <span className={cn('flex h-8 w-8 items-center justify-center rounded-[6px] border', danger ? 'border-[#FF3B47]/40 text-[#FF3B47]' : 'border-[#2A2A2E] text-[#8E8A86]')}>
         <Icon size={15} />
       </span>
@@ -944,10 +1036,12 @@ function CreativesPanel({ result, loading }: { result: StructureResult | null; l
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {list.map((a, i) => (
             <article key={a.id} className="group overflow-hidden rounded-[10px] border border-[#222225] bg-[#111113] transition hover:border-[#D7141F]/45">
-              <div className="relative aspect-[4/3] bg-[#0B0B0C]">
+              <div className="relative aspect-square overflow-hidden bg-[#0B0B0C]">
                 {a.thumbnail ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.thumbnail} alt={a.name} loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover opacity-90 transition group-hover:opacity-100" />
+                  <a href={a.link ?? adsManagerAd(a)} target="_blank" rel="noopener noreferrer" aria-label={`Abrir o anúncio ${a.name}`} className="block h-full w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={a.thumbnail} alt={a.name} loading={i < 8 ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]" />
+                  </a>
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-[#3A3A40]">
                     <ImageIcon size={34} />
@@ -975,6 +1069,16 @@ function CreativesPanel({ result, loading }: { result: StructureResult | null; l
                   <Mini label="CTR" value={a.metrics.impressions ? pct(a.metrics.ctr) : '—'} />
                   <Mini label="CPC" value={a.metrics.linkClicks ? formatBRL(a.metrics.cpc) : '—'} />
                 </dl>
+                <div className="mt-3.5 flex flex-wrap gap-2">
+                  {a.link && (
+                    <a href={a.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-full bg-[#D7141F] px-3.5 py-1.5 text-[11px] font-bold text-white no-underline hover:bg-[#F0333D] hover:no-underline">
+                      <ExternalLink size={12} /> Ver anúncio
+                    </a>
+                  )}
+                  <a href={adsManagerAd(a)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-full border border-[#2A2A2E] px-3.5 py-1.5 text-[11px] font-semibold text-[#DAD6CF] no-underline hover:border-[#D7141F]/50 hover:text-white hover:no-underline">
+                    <ExternalLink size={12} /> Gerenciador
+                  </a>
+                </div>
               </div>
             </article>
           ))}
@@ -984,6 +1088,9 @@ function CreativesPanel({ result, loading }: { result: StructureResult | null; l
     </div>
   )
 }
+
+/** Anúncio aberto direto no Gerenciador (só aquele anúncio selecionado). */
+const adsManagerAd = (a: StructNode) => `https://adsmanager.facebook.com/adsmanager/manage/ads?act=${a.accountId.replace(/^act_/, '')}&selected_ad_ids=${a.id}`
 
 function Mini({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (

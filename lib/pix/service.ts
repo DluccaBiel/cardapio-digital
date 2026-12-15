@@ -34,7 +34,7 @@ async function liveLinks(db: SupabaseClient, ws: string) {
   const [{ data: accs, error: e1 }, { data: targets, error: e2 }, { data: groups, error: e3 }] = await Promise.all([
     db
       .from('ad_accounts')
-      .select('id, external_account_id, name, client_id, balance, spend_7d, unbilled_amount, funding_kind, funding_override, account_type, is_watched, status, last_synced_at, clients ( id, name, archived_at )')
+      .select('id, external_account_id, name, client_id, balance, spend_7d, spend_month, unbilled_amount, funding_kind, funding_override, account_type, is_watched, status, last_synced_at, clients ( id, name, archived_at )')
       .eq('workspace_id', ws)
       .eq('platform', 'meta'),
     db.from('report_targets').select('ad_account_id, group_jid, group_name').eq('workspace_id', ws).not('group_jid', 'is', null),
@@ -72,8 +72,16 @@ const clientRow = (a: AccRow) => (Array.isArray(a.clients) ? a.clients[0] : a.cl
 
 /** Contas Pix acompanhadas, com regra, saldo e o que falta para abastecer. */
 export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<PixAccount[]> {
-  const [{ accs, groupOf, names, live }, { data: rules, error }] = await Promise.all([liveLinks(db, ws), db.from('pix_rules').select('*').eq('workspace_id', ws)])
+  const [{ accs, groupOf, names, live }, { data: rules, error }, { data: sent }] = await Promise.all([
+    liveLinks(db, ws),
+    db.from('pix_rules').select('*').eq('workspace_id', ws),
+    // Último valor enviado de cada conta: referência para a conta zerada que parou de gastar.
+    db.from('pix_topups').select('ad_account_id, amount').eq('workspace_id', ws).eq('status', 'enviado').order('sent_at', { ascending: false }).limit(500),
+  ])
   if (error) throw new Error('Falta atualizar o banco para usar o Abastecimento PIX.')
+  const lastAmount = new Map<string, number>()
+  for (const t of sent ?? []) if (!lastAmount.has(t.ad_account_id as string)) lastAmount.set(t.ad_account_id as string, Number(t.amount) || 0)
+  const LEVEL = { zerada: 0, baixo: 1, ok: 2, pos: 3 } as const
   return accs
     .filter((a) => a.is_watched && fundingLabel(a as never) === 'pix')
     .map((a) => {
@@ -100,10 +108,10 @@ export async function loadPixAccounts(db: SupabaseClient, ws: string): Promise<P
         dailySpend: spend7d / 7,
         syncedAt: a.last_synced_at,
         rule,
-        suggestion: suggest(rule, { balance, spend7d, prepaid, unbilled: Number(a.unbilled_amount) || 0 }),
+        suggestion: suggest(rule, { balance, spend7d, prepaid, unbilled: Number(a.unbilled_amount) || 0, spendMonth: Number((a as { spend_month?: unknown }).spend_month) || 0, lastAmount: lastAmount.get(a.id) ?? null }),
       }
     })
-    .sort((x, y) => Number(y.suggestion.due) - Number(x.suggestion.due) || (x.suggestion.daysLeft ?? 999) - (y.suggestion.daysLeft ?? 999) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
+    .sort((x, y) => LEVEL[x.suggestion.level] - LEVEL[y.suggestion.level] || Number(y.suggestion.due) - Number(x.suggestion.due) || (x.suggestion.daysLeft ?? 999) - (y.suggestion.daysLeft ?? 999) || (x.clientName ?? x.name).localeCompare(y.clientName ?? y.name, 'pt-BR'))
 }
 
 /** Já saiu um Pix para esta conta HOJE (São Paulo)? Devolve a hora do envio ("09:41") ou null. Um abastecimento por conta por dia. */

@@ -46,10 +46,12 @@ export type TopupView = {
 
 export type PixLive = { extensionSeenAt: string | null; whatsappOk: boolean | null; whatsappCheckedAt: string | null; aiReady: boolean }
 
-const box = 'rounded-[12px] border border-[#222225] bg-[linear-gradient(180deg,#131316_0%,#0F0F11_100%)]'
-const input = 'h-10 rounded-[8px] border border-[#2A2A2E] bg-[#0B0B0C] px-2.5 text-[14px] text-[#ECE9E3] outline-none focus:border-[#D7141F] disabled:opacity-50 md:h-9 md:text-[13px]'
-const ghost = 'h-10 rounded-[8px] border border-[#2A2A2E] bg-transparent px-3 text-[12px] font-semibold text-[#ECE9E3] hover:border-[#D7141F] disabled:opacity-40 md:h-9'
-const primary = 'h-11 rounded-[8px] border-0 bg-[#D7141F] px-4 text-[13px] font-bold text-white shadow-[0_0_18px_-6px_#D7141F] hover:bg-[#B5121B] disabled:opacity-40 disabled:shadow-none md:h-10'
+const box = 'rounded-[18px] border border-[#222225] bg-[linear-gradient(180deg,#131316_0%,#0F0F11_100%)]'
+const input = 'h-10 rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-3.5 text-[14px] text-[#ECE9E3] outline-none focus:border-[#D7141F] disabled:opacity-50 md:h-9 md:text-[13px]'
+const ghost = 'inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#2A2A2E] bg-white/[0.02] px-4 text-[12px] font-semibold text-[#ECE9E3] transition hover:border-[#D7141F] hover:bg-[#D7141F]/10 disabled:opacity-40 md:h-9'
+const primary = 'inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full border-0 bg-[linear-gradient(180deg,#E2202B_0%,#B5121B_100%)] px-5 text-[13px] font-bold text-white shadow-[0_6px_22px_-8px_#D7141F] transition hover:brightness-110 disabled:opacity-40 disabled:shadow-none md:h-10'
+const chip = (on: boolean) => cn('inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-[12px] font-semibold transition', on ? 'border-[#D7141F] bg-[#D7141F]/15 text-white' : 'border-[#2A2A2E] bg-white/[0.02] text-[#AFAAA3] hover:border-[#D7141F]/50 hover:text-white')
+const check = 'h-5 w-5 cursor-pointer rounded-full accent-[#D7141F] md:h-4 md:w-4'
 const mono = 'font-mono text-[10px] uppercase tracking-[0.12em]'
 const ORIGIN: Record<string, string> = { saldo: 'Saldo baixo', diario: 'Diário', manual: 'Gerado na Meta' }
 const TONE: Record<Insight['tone'], string> = { danger: 'text-[#FF5A64]', warn: 'text-[#FBBF24]', info: 'text-[#60A5FA]', ok: 'text-[#34D399]' }
@@ -82,6 +84,9 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
   const [amounts, setAmounts] = useState<Record<string, string>>({})
   const [picked, setPicked] = useState<Record<string, boolean>>({})
+  const [pickW, setPickW] = useState<Record<string, boolean>>({})
+  const [cancelList, setCancelList] = useState<TopupView[] | null>(null)
+  const [view, setView] = useState<'precisam' | 'zeradas' | 'baixo' | 'todas' | null>(null)
   const [ok, setOk] = useState<Record<string, boolean>>({})
   const [rule, setRule] = useState<PixAccount | null>(null)
   const [paste, setPaste] = useState<{ accountId: string; amount: string } | null>(null)
@@ -168,6 +173,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
 
   // Enquanto houver envio aprovado, a tela aberta faz o trabalho; senão só procura Pix novos.
   const hasSending = sending.length > 0
+  const hasWaiting = waiting.length > 0
   useEffect(() => {
     let alive = true
     const tick = async () => {
@@ -178,18 +184,28 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
       if (alive && !document.hidden) router.refresh()
     }
     if (hasSending) void tick()
-    const id = window.setInterval(tick, hasSending ? 15_000 : 20_000)
+    const id = window.setInterval(tick, hasSending ? 10_000 : hasWaiting ? 8_000 : 20_000)
     return () => {
       alive = false
       window.clearInterval(id)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSending, ws])
+  }, [hasSending, hasWaiting, ws])
 
   const amountOf = (a: PixAccount) => amounts[a.id] ?? (a.suggestion.amount > 0 ? showMoney(a.suggestion.amount) : '')
   const isPicked = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id) && (picked[a.id] ?? false)
   const selected = accounts.filter((a) => isPicked(a) && parseMoney(amountOf(a)) >= 1)
   const toSend = ready.filter((t) => ok[t.id] ?? true)
+  const zeradas = accounts.filter((a) => a.suggestion.level === 'zerada')
+  const baixas = accounts.filter((a) => a.suggestion.level === 'baixo')
+  const needs = zeradas.length + baixas.length
+  const curView = view ?? (needs ? 'precisam' : 'todas')
+  const shown = accounts.filter((a) => (curView === 'todas' ? true : curView === 'zeradas' ? a.suggestion.level === 'zerada' : curView === 'baixo' ? a.suggestion.level === 'baixo' : a.suggestion.level === 'zerada' || a.suggestion.level === 'baixo'))
+  const selectable = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id)
+  const pickAll = (list: PixAccount[], on: boolean) => setPicked((cur) => ({ ...cur, ...Object.fromEntries(list.filter(selectable).map((a) => [a.id, on])) }))
+  const shownPickable = shown.filter(selectable)
+  const allShownPicked = shownPickable.length > 0 && shownPickable.every((a) => picked[a.id])
+  const pickedWaiting = waiting.filter((t) => pickW[t.id])
   const total = (l: { amount: number }[]) => l.reduce((s, x) => s + x.amount, 0)
   const oldest = accounts.map((a) => a.syncedAt).filter(Boolean).sort()[0] as string | undefined
   const stale = oldest ? now - Date.parse(oldest) > 3 * 3_600_000 : false
@@ -211,6 +227,13 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
     const r = await batch('Criando pedidos de Pix', list, (x) => requestPixAction(ws, [{ accountId: x.a.id, amount: x.amount }]).then((r) => (r.ok && r.errors.length ? { ok: false, error: r.errors[0] } : r)), (x) => x.a.clientName ?? x.a.name)
     setPicked({})
     say(`${r.done} ${pl(r.done, 'pedido')} ${pl(r.done, 'criado')}.${r.errors.length ? ` ${r.errors[0]}` : extOn ? ' A extensão já vai gerar na Meta.' : ' Gere pelo celular ou abra o Chrome do computador.'}`, r.errors.length > 0)
+  }
+
+  const cancelMany = async (list: TopupView[]) => {
+    const r = await batch('Cancelando pedidos', list, (t) => cancelPixAction(ws, t.id), (t) => t.clientName)
+    setCancelList(null)
+    setPickW({})
+    say(`${r.done} ${pl(r.done, 'pedido')} ${pl(r.done, 'cancelado')}.${r.errors.length ? ` ${r.errors[0]}` : ''}`, r.errors.length > 0)
   }
 
   const approve = async (list: TopupView[]) => {
@@ -269,7 +292,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
           { n: 3, t: 'Conferir e enviar', c: `${ready.length} ${pl(ready.length, 'pronto')}`, href: '#prontos', on: ready.length + sending.length > 0 },
         ].map((s) => (
           <li key={s.n}>
-            <a href={s.href} className={cn('block rounded-[10px] border px-2 py-2 no-underline transition-colors md:py-2.5', s.on ? 'border-[#D7141F]/60 bg-[#D7141F]/10' : 'border-[#222225] bg-[#0F0F11] hover:border-[#2F2F33]')}>
+            <a href={s.href} className={cn('block rounded-[16px] border px-2 py-2 no-underline transition-colors md:py-2.5', s.on ? 'border-[#D7141F]/60 bg-[#D7141F]/10' : 'border-[#222225] bg-[#0F0F11] hover:border-[#2F2F33]')}>
               <span className={cn(mono, s.on ? 'text-[#FF8A90]' : 'text-[#6F6B66]')}>Etapa {s.n}</span>
               <b className="block text-[12px] text-[#F7F5F1] md:text-[14px]">{s.t}</b>
               <span className="block text-[11px] text-[#8E8A86]">{s.c}</span>
@@ -314,14 +337,15 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
           <List
             items={ready}
             now={now}
-            left={(t) => <input type="checkbox" className="h-5 w-5 accent-[#D7141F]" aria-label={`Enviar ${t.clientName}`} checked={ok[t.id] ?? true} onChange={(e) => setOk({ ...ok, [t.id]: e.target.checked })} />}
+            extOn={extOn}
+            left={(t) => <input type="checkbox" className={check} aria-label={`Enviar ${t.clientName}`} checked={ok[t.id] ?? true} onChange={(e) => setOk({ ...ok, [t.id]: e.target.checked })} />}
             right={(t) => <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>}
           />
         )}
         {sending.length > 0 && (
           <div className="mt-4 border-t border-[#222225] pt-3">
             <p className="text-[13px] font-bold text-[#FCD34D]">Saindo agora ({sending.length}). Deixe esta tela aberta: sai um a cada ~20 segundos.</p>
-            <List items={sending} now={now} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
+            <List items={sending} now={now} extOn={extOn} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
           </div>
         )}
         {failed.length > 0 && (
@@ -330,6 +354,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             <List
               items={failed}
               now={now}
+              extOn={extOn}
               right={(t) => (
                 <span className="flex gap-2">
                   <button type="button" className={ghost} disabled={busy} onClick={() => run(`Voltando ${t.clientName} para conferência`, () => retryPixAction(ws, t.id), () => 'Voltou para conferência. Antes de enviar, veja no grupo se ele já chegou.')}>Conferir de novo</button>
@@ -346,6 +371,18 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         <Head n={2} title="Esperando o Pix da Meta" count={waiting.length}>
           {waiting.length > 0 && <span className={cn('flex items-center gap-2 text-[12px]', extOn ? 'text-[#6EE7B7]' : 'text-[#FCD34D]')}><span className={cn('uc-lamp', extOn ? 'uc-lamp-soft' : 'uc-lamp-blink')} />{extOn ? 'Extensão gerando sozinha' : 'Extensão parada — gere pelo celular'}</span>}
         </Head>
+        {waiting.length > 1 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" className={chip(pickedWaiting.length === waiting.length)} disabled={busy} onClick={() => setPickW(pickedWaiting.length === waiting.length ? {} : Object.fromEntries(waiting.map((t) => [t.id, true])))}>
+              {pickedWaiting.length === waiting.length ? 'Desmarcar todos' : `Marcar todos (${waiting.length})`}
+            </button>
+            {pickedWaiting.length > 0 && (
+              <button type="button" className={cn(ghost, 'border-[#FF5A64]/50 text-[#FFB3B8] hover:border-[#FF5A64]')} disabled={busy} onClick={() => setCancelList(pickedWaiting)}>
+                Cancelar {pickedWaiting.length} · {formatBRL(total(pickedWaiting))}
+              </button>
+            )}
+          </div>
+        )}
         {waiting.length === 0 ? (
           <p className="mt-2 text-[13px] text-[#8E8A86]">Nenhum pedido aberto.</p>
         ) : (
@@ -354,6 +391,8 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             <List
               items={waiting}
               now={now}
+              extOn={extOn}
+              left={(t) => <input type="checkbox" className={check} aria-label={`Marcar ${t.clientName}`} disabled={busy} checked={pickW[t.id] ?? false} onChange={(e) => setPickW({ ...pickW, [t.id]: e.target.checked })} />}
               amount={(t) => <AmountEdit key={`${t.id}-${t.amount}`} value={t.amount} disabled={busy} onSave={(v) => run(`Mudando o valor de ${t.clientName}`, () => setAmountAction(ws, t.id, v), () => 'Valor alterado.')} />}
               right={(t) => (
                 <span className="flex flex-wrap gap-2">
@@ -368,21 +407,40 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
 
       {/* 1. Contas */}
       <section id="contas" className={cn(box, 'mt-4 scroll-mt-4 p-4')}>
-        <Head n={1} title="Contas Pix" count={accounts.length} sub="As com saldo baixo já vêm marcadas. Você pode mudar o valor.">
+        <Head n={1} title="Contas Pix" count={accounts.length} sub={needs ? `${zeradas.length} ${pl(zeradas.length, 'zerada')} · ${baixas.length} com saldo baixo. Marque as que quer abastecer e confira o valor.` : 'Nenhuma conta zerada ou com saldo baixo agora.'}>
           <button type="button" className={cn(primary, 'hidden md:block')} disabled={busy || !selected.length} onClick={requestSelected}>
             Pedir Pix de {selected.length} · {formatBRL(selected.reduce((s, a) => s + parseMoney(amountOf(a)), 0))}
           </button>
         </Head>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {([
+            ['precisam', `Precisam de Pix · ${needs}`],
+            ['zeradas', `Zeradas · ${zeradas.length}`],
+            ['baixo', `Saldo baixo · ${baixas.length}`],
+            ['todas', `Todas · ${accounts.length}`],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" className={chip(curView === id)} onClick={() => setView(id)}>
+              {id === 'zeradas' && zeradas.length > 0 && <span className="uc-lamp uc-lamp-blink text-[#FF3B47]" />}
+              {id === 'baixo' && baixas.length > 0 && <span className="uc-lamp uc-lamp-soft text-[#FBBF24]" />}
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 hidden h-5 w-px bg-[#2A2A2E] sm:block" />
+          {zeradas.some(selectable) && <button type="button" className={ghost} disabled={busy} onClick={() => pickAll(zeradas, true)}>Marcar zeradas</button>}
+          {baixas.some(selectable) && <button type="button" className={ghost} disabled={busy} onClick={() => pickAll(baixas, true)}>Marcar saldo baixo</button>}
+          {selected.length > 0 && <button type="button" className={ghost} disabled={busy} onClick={() => setPicked({})}>Limpar ({selected.length})</button>}
+        </div>
+        {shown.length === 0 && <p className="mt-3 text-[13px] text-[#8E8A86]">Nenhuma conta neste filtro.</p>}
         {stale && <p className="mt-3 rounded-[8px] border border-[#FBBF24]/40 bg-[#FBBF24]/10 p-3 text-[13px] text-[#FCD34D]">Alguns saldos foram lidos há mais de 3 horas ({when(oldest!)}). Clique em Sincronizar no topo antes de pedir.</p>}
 
         {/* Celular: cartões */}
         <ul className="m-0 mt-3 list-none space-y-2 p-0 md:hidden">
-          {accounts.map((a) => {
+          {shown.map((a) => {
             const locked = Boolean(a.problem) || busyAccounts.has(a.id)
             return (
-              <li key={a.id} className={cn('rounded-[10px] border bg-[#0B0B0C] p-3', isPicked(a) ? 'border-[#D7141F]/60' : 'border-[#222225]')}>
+              <li key={a.id} className={cn('rounded-[14px] border bg-[#0B0B0C] p-3', isPicked(a) ? 'border-[#D7141F]/60' : a.suggestion.level === 'zerada' ? 'border-[#FF3B47]/35' : 'border-[#222225]')}>
                 <div className="flex items-start gap-3">
-                  <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[#D7141F]" aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} />
+                  <input type="checkbox" className={cn(check, 'mt-0.5')} aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} />
                   <div className="min-w-0 flex-1">
                     <b className="block truncate text-[14px] text-[#F7F5F1]">{a.clientName ?? a.name}</b>
                     <span className="block truncate text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span>
@@ -408,20 +466,23 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
           <table className="w-full min-w-[1020px] border-collapse text-left text-[13px]">
             <thead>
               <tr className={cn(mono, 'border-b border-[#222225] text-[#8E8A86]')}>
-                {['', 'Cliente e conta', 'Grupo', 'Saldo', 'Dura', 'Valor', 'Regra', ''].map((h, i) => (
+                <th className="px-3 py-2.5 font-normal">
+                  <input type="checkbox" className={check} aria-label="Marcar todas desta lista" disabled={!shownPickable.length} checked={allShownPicked} onChange={(e) => pickAll(shown, e.target.checked)} />
+                </th>
+                {['Cliente e conta', 'Grupo', 'Saldo', 'Situação', 'Valor', 'Regra', ''].map((h, i) => (
                   <th key={i} className="px-3 py-2.5 font-normal">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {accounts.map((a) => {
+              {shown.map((a) => {
                 const locked = Boolean(a.problem) || busyAccounts.has(a.id)
                 return (
                   <tr key={a.id} className={cn('border-b border-[#1A1A1D] last:border-0', isPicked(a) && 'bg-[#D7141F]/[0.04]')}>
-                    <td className="px-3 py-2.5"><input type="checkbox" className="h-4 w-4 accent-[#D7141F]" aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} /></td>
+                    <td className="px-3 py-2.5"><input type="checkbox" className={check} aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} /></td>
                     <td className="px-3 py-2.5"><b className="block text-[#F7F5F1]">{a.clientName ?? a.name}</b><span className="text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span></td>
                     <td className="px-3 py-2.5">{a.problem ? <span className="text-[#FF8A90]">{a.problem}. <Link href={`/a/${ws}/relatorios`} className="underline">Corrigir</Link></span> : a.groupName}</td>
-                    <td className="px-3 py-2.5 tabular-nums">{a.prepaid ? formatBRL(a.balance) : 'Pós-paga'}</td>
+                    <td className={cn('px-3 py-2.5 tabular-nums', a.suggestion.level === 'zerada' && 'font-bold text-[#FF8A90]')}>{a.prepaid ? formatBRL(a.balance) : 'Pós-paga'}</td>
                     <td className="px-3 py-2.5"><DaysBadge a={a} /></td>
                     <td className="px-3 py-2.5"><input inputMode="decimal" aria-label={`Valor de ${a.clientName ?? a.name}`} className={cn(input, 'w-24')} disabled={locked} value={amountOf(a)} onChange={(e) => setAmounts({ ...amounts, [a.id]: e.target.value })} /></td>
                     <td className="px-3 py-2.5 text-[12px] text-[#AFAAA3]">{busyAccounts.has(a.id) ? 'Pedido aberto' : ruleText(a.rule)}</td>
@@ -472,11 +533,25 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
       {rule && <RuleModal acc={rule} busy={busy} onClose={() => setRule(null)} onSave={async (r) => { if (await run('Salvando a regra', () => saveRuleAction(ws, { accountId: rule.id, ...r }), () => 'Regra salva.')) setRule(null) }} />}
       {paste && <PasteModal start={paste} busy={busy} error={modalError} onClose={() => setPaste(null)} onSave={async (v) => { if (await run('Conferindo e guardando o Pix', () => pastePixAction(ws, v), (r) => (r.ok ? `Pix guardado para ${r.clientName}. Confira antes de enviar.` : undefined))) setPaste(null) }} />}
       {gen && <GenModal key={`${gen.id}-${gen.amount}`} t={gen} busy={busy} error={modalError} onClose={() => setGenId(null)} onSave={async (code) => { if (await run('Conferindo e guardando o Pix', () => pastePixAction(ws, { accountId: gen.externalId, amount: gen.amount, code }), (r) => (r.ok ? `Pix de ${r.clientName} guardado. Agora é só conferir e enviar.` : undefined))) setGenId(null) }} />}
+      {cancelList && (
+        <Modal title={`Cancelar ${cancelList.length} ${pl(cancelList.length, 'pedido')}?`} description="Os pedidos saem da fila e a extensão para de gerar o Pix deles. Se a Meta já criou algum Pix, ele vence sozinho sem ser pago." onClose={() => !busy && setCancelList(null)}>
+          <ul className="m-0 max-h-[40vh] list-none space-y-1.5 overflow-y-auto p-0">
+            {cancelList.map((t) => (
+              <li key={t.id} className="flex justify-between gap-3 rounded-full border border-[#2A2A2E] px-3.5 py-2 text-[13px]"><span className="truncate text-[#F7F5F1]">{t.clientName}</span><b className="tabular-nums">{formatBRL(t.amount)}</b></li>
+            ))}
+          </ul>
+          {job && <div className="mt-3"><Activity job={job} status={status} note={null} /></div>}
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className={ghost} disabled={busy} onClick={() => setCancelList(null)}>Voltar</button>
+            <button type="button" className={cn(primary, 'bg-none bg-[#3A1114] text-[#FFB3B8] shadow-none hover:bg-[#5A161B]')} disabled={busy} onClick={() => cancelMany(cancelList)}>Cancelar {cancelList.length}</button>
+          </div>
+        </Modal>
+      )}
       {confirm && (
         <Modal title="Conferir antes de enviar" description="Cada Pix vai para o grupo mostrado. Depois de enviado, não dá para desfazer." onClose={() => !busy && setConfirm(null)} width="max-w-2xl">
           <ul className="m-0 max-h-[50vh] list-none space-y-2 overflow-y-auto p-0">
             {confirm.map((t) => (
-              <li key={t.id} className="rounded-[8px] border border-[#2A2A2E] p-3 text-[13px]">
+              <li key={t.id} className="rounded-[14px] border border-[#2A2A2E] p-3 text-[13px]">
                 <div className="flex justify-between gap-3"><b className="text-[#F7F5F1]">{t.clientName}</b><b className="tabular-nums">{formatBRL(t.amount)}</b></div>
                 <p className="mt-1 text-[12px] text-[#AFAAA3]">Conta {t.accountName} · {t.externalId}</p>
                 <p className="text-[12px] text-[#6EE7B7]">Vai para o grupo: {t.groupName}</p>
@@ -497,10 +572,13 @@ const ruleText = (r: PixRule) =>
   r.dailyEnabled ? `${daysText(r.days)} · ${formatBRL(r.dailyAmount ?? r.fixedAmount ?? 0)}` : !r.active ? 'Desligada' : r.fixedAmount ? `Fixo ${formatBRL(r.fixedAmount)}` : `Completa ${r.targetDays} dias`
 
 function DaysBadge({ a }: { a: PixAccount }) {
-  const d = a.suggestion.daysLeft
-  if (d === null) return <span className="text-[12px] text-[#6F6B66]">—</span>
-  const tone = d < 1 ? 'border-[#FF5A64]/50 bg-[#FF5A64]/10 text-[#FF8A90]' : a.suggestion.due ? 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]' : 'border-[#2A2A2E] text-[#AFAAA3]'
-  return <span className={cn('whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums', tone)}>{d < 1 ? 'acaba hoje' : `${Math.floor(d)} ${pl(Math.floor(d), 'dia')}`}</span>
+  const { level, daysLeft: d } = a.suggestion
+  const pill = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold tabular-nums'
+  if (level === 'zerada') return <span className={cn(pill, 'border-[#FF3B47]/60 bg-[#FF3B47]/12 text-[#FF8A90]')}><span className="uc-lamp uc-lamp-blink text-[#FF3B47]" />Zerada</span>
+  if (level === 'pos') return <span className={cn(pill, 'border-[#2A2A2E] text-[#AFAAA3]')}>Pós-paga</span>
+  if (d === null) return <span className={cn(pill, 'border-[#2A2A2E] text-[#8E8A86]')}>Sem gasto</span>
+  if (level === 'baixo') return <span className={cn(pill, 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]')}><span className="uc-lamp uc-lamp-soft text-[#FBBF24]" />{d < 1 ? 'Acaba hoje' : `${Math.floor(d)} ${pl(Math.floor(d), 'dia')}`}</span>
+  return <span className={cn(pill, 'border-[#34D399]/30 text-[#6EE7B7]')}>{`${Math.floor(d)} ${pl(Math.floor(d), 'dia')}`}</span>
 }
 
 function InstallExtension({ seenBefore }: { seenBefore: boolean }) {
@@ -532,7 +610,7 @@ function Tile({ label, value, sub, lamp, href }: { label: string; value: string;
       <span className="block truncate text-[11px] text-[#8E8A86]">{sub}</span>
     </>
   )
-  const cls = 'block rounded-[10px] border border-[#222225] bg-[#0F0F11] px-3 py-2.5 no-underline'
+  const cls = 'block rounded-[16px] border border-[#222225] bg-[#0F0F11] px-3.5 py-3 no-underline'
   return href ? <Link href={href} className={cn(cls, 'hover:border-[#D7141F]/60')}>{body}</Link> : <div className={cls}>{body}</div>
 }
 
@@ -581,17 +659,44 @@ function Activity({ job, status, note }: { job: Job | null; status: { label: str
   )
 }
 
-function List({ items, now, left, right, amount }: { items: TopupView[]; now: number; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode }) {
+/** Onde o pedido está agora: Pedido → Meta gera → Conferir → Enviado (com a mensagem real da extensão/envio). */
+function Stage({ t, extOn }: { t: TopupView; extOn: boolean }) {
+  const step = t.status === 'aguardando_pix' ? 1 : t.status === 'recebido' ? 2 : t.status === 'agendado' || t.status === 'enviando' ? 3 : t.status === 'enviado' ? 4 : 2
+  const st =
+    t.status === 'aguardando_pix'
+      ? t.error ? { text: 'Precisa de atenção', c: '#FF8A90', blink: true } : extOn ? { text: 'Gerando na Meta…', c: '#60A5FA', blink: true } : { text: 'Esperando a extensão', c: '#FCD34D', blink: true }
+      : t.status === 'recebido' ? { text: 'Pix recebido · confira', c: '#34D399', blink: false }
+        : t.status === 'agendado' ? { text: 'Na fila do WhatsApp', c: '#FCD34D', blink: true }
+          : t.status === 'enviando' ? { text: 'Enviando…', c: '#60A5FA', blink: true }
+            : t.status === 'falhou' ? { text: 'Não enviado', c: '#FF8A90', blink: false }
+              : { text: t.status === 'enviado' ? 'Enviado' : 'Cancelado', c: '#8E8A86', blink: false }
+  return (
+    <span className="flex min-w-[150px] flex-col gap-1.5">
+      <span className="inline-flex items-center gap-2 text-[12px] font-semibold" style={{ color: st.c }}>
+        <span className={cn('uc-lamp', st.blink ? 'uc-lamp-blink' : 'uc-lamp-soft')} style={{ color: st.c }} />
+        {st.text}
+      </span>
+      <span className="flex items-center gap-1" aria-hidden>
+        {[1, 2, 3, 4].map((n) => (
+          <span key={n} className={cn('h-[4px] w-7 rounded-full', n < step ? 'bg-[#34D399]/70' : n === step ? (st.blink ? 'uc-progress-indet bg-[#1A1A1D]' : '') : 'bg-[#1F1F23]')} style={n === step && !st.blink ? { background: st.c } : undefined} />
+        ))}
+      </span>
+    </span>
+  )
+}
+
+function List({ items, now, left, right, amount, extOn = false }: { items: TopupView[]; now: number; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode; extOn?: boolean }) {
   return (
     <ul className="m-0 mt-3 list-none space-y-2 p-0">
       {items.map((t) => (
-        <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-[#222225] bg-[#0B0B0C] px-3 py-2.5 text-[13px]">
+        <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] border border-[#222225] bg-[#0B0B0C] px-3.5 py-3 text-[13px] transition-colors hover:border-[#2F2F33]">
           {left?.(t)}
           <span className="min-w-[160px] flex-1"><b className="block text-[#F7F5F1]">{t.clientName}</b><span className="text-[11px] text-[#8E8A86]">{t.accountName} · {t.externalId}</span></span>
           <span className="min-w-[160px] flex-1 text-[12px] text-[#AFAAA3]">Grupo: {t.groupName}<span className="block text-[11px] text-[#8E8A86]">{ORIGIN[t.origin]}{t.status === 'aguardando_pix' ? ` · pedido ${ago(t.createdAt, now)}` : ''}{t.codeEnd ? ` · código …${t.codeEnd}` : ''}{t.via === 'colado' ? ' · colado à mão' : ''}{t.expiresAt ? ` · vence ${when(t.expiresAt)}` : ''}</span></span>
+          {['aguardando_pix', 'recebido', 'agendado', 'enviando', 'falhou'].includes(t.status) && <Stage t={t} extOn={extOn} />}
           {amount ? amount(t) : <b className="tabular-nums text-[#F7F5F1]">{formatBRL(t.amount)}</b>}
           {right(t)}
-          {t.error && <span role="alert" className="w-full text-[12px] text-[#FF8A90]">{t.error}</span>}
+          {t.error && <span role="alert" className="w-full rounded-full border border-[#FF5A64]/25 bg-[#FF5A64]/[0.06] px-3 py-1.5 text-[12px] text-[#FF8A90]">{t.error}</span>}
         </li>
       ))}
     </ul>
