@@ -193,15 +193,18 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
   }, [hasSending, hasWaiting, ws])
 
   const amountOf = (a: PixAccount) => amounts[a.id] ?? (a.suggestion.amount > 0 ? showMoney(a.suggestion.amount) : '')
-  const isPicked = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id) && (picked[a.id] ?? false)
+  const isPicked = (a: PixAccount) => !a.problem && !a.sentToday && !busyAccounts.has(a.id) && (picked[a.id] ?? false)
   const selected = accounts.filter((a) => isPicked(a) && parseMoney(amountOf(a)) >= 1)
   const toSend = ready.filter((t) => ok[t.id] ?? true)
-  const zeradas = accounts.filter((a) => a.suggestion.level === 'zerada')
-  const baixas = accounts.filter((a) => a.suggestion.level === 'baixo')
+  // Já abastecida hoje: fica com a tag "Enviado hoje" e não entra em "Precisam de Pix" (só um por conta por dia).
+  const zeradas = accounts.filter((a) => a.suggestion.level === 'zerada' && !a.sentToday)
+  const baixas = accounts.filter((a) => a.suggestion.level === 'baixo' && !a.sentToday)
+  const sentTodayOf = new Map(accounts.filter((a) => a.sentToday).map((a) => [a.id, a.sentToday!]))
+  const sentToday = accounts.filter((a) => a.sentToday)
   const needs = zeradas.length + baixas.length
   const curView = view ?? (needs ? 'precisam' : 'todas')
-  const shown = accounts.filter((a) => (curView === 'todas' ? true : curView === 'zeradas' ? a.suggestion.level === 'zerada' : curView === 'baixo' ? a.suggestion.level === 'baixo' : a.suggestion.level === 'zerada' || a.suggestion.level === 'baixo'))
-  const selectable = (a: PixAccount) => !a.problem && !busyAccounts.has(a.id)
+  const shown = curView === 'todas' ? accounts : curView === 'zeradas' ? zeradas : curView === 'baixo' ? baixas : [...zeradas, ...baixas]
+  const selectable = (a: PixAccount) => !a.problem && !a.sentToday && !busyAccounts.has(a.id)
   const pickAll = (list: PixAccount[], on: boolean) => setPicked((cur) => ({ ...cur, ...Object.fromEntries(list.filter(selectable).map((a) => [a.id, on])) }))
   const shownPickable = shown.filter(selectable)
   const allShownPicked = shownPickable.length > 0 && shownPickable.every((a) => picked[a.id])
@@ -337,7 +340,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
           <List
             items={ready}
             now={now}
-            extOn={extOn}
+            extOn={extOn} sentOf={sentTodayOf}
             left={(t) => <input type="checkbox" className={check} aria-label={`Enviar ${t.clientName}`} checked={ok[t.id] ?? true} onChange={(e) => setOk({ ...ok, [t.id]: e.target.checked })} />}
             right={(t) => <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button>}
           />
@@ -345,7 +348,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         {sending.length > 0 && (
           <div className="mt-4 border-t border-[#222225] pt-3">
             <p className="text-[13px] font-bold text-[#FCD34D]">Saindo agora ({sending.length}). Deixe esta tela aberta: sai um a cada ~20 segundos.</p>
-            <List items={sending} now={now} extOn={extOn} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
+            <List items={sending} now={now} extOn={extOn} sentOf={sentTodayOf} right={(t) => (t.status === 'agendado' ? <button type="button" className={ghost} disabled={busy} onClick={() => run(`Cancelando ${t.clientName}`, () => cancelPixAction(ws, t.id), () => 'Cancelado.')}>Cancelar</button> : <span className="text-[12px] text-[#FCD34D]">Enviando…</span>)} />
           </div>
         )}
         {failed.length > 0 && (
@@ -354,7 +357,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             <List
               items={failed}
               now={now}
-              extOn={extOn}
+              extOn={extOn} sentOf={sentTodayOf}
               right={(t) => (
                 <span className="flex gap-2">
                   <button type="button" className={ghost} disabled={busy} onClick={() => run(`Voltando ${t.clientName} para conferência`, () => retryPixAction(ws, t.id), () => 'Voltou para conferência. Antes de enviar, veja no grupo se ele já chegou.')}>Conferir de novo</button>
@@ -391,7 +394,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             <List
               items={waiting}
               now={now}
-              extOn={extOn}
+              extOn={extOn} sentOf={sentTodayOf}
               left={(t) => <input type="checkbox" className={check} aria-label={`Marcar ${t.clientName}`} disabled={busy} checked={pickW[t.id] ?? false} onChange={(e) => setPickW({ ...pickW, [t.id]: e.target.checked })} />}
               amount={(t) => <AmountEdit key={`${t.id}-${t.amount}`} value={t.amount} disabled={busy} onSave={(v) => run(`Mudando o valor de ${t.clientName}`, () => setAmountAction(ws, t.id, v), () => 'Valor alterado.')} />}
               right={(t) => (
@@ -417,7 +420,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             ['precisam', `Precisam de Pix · ${needs}`],
             ['zeradas', `Zeradas · ${zeradas.length}`],
             ['baixo', `Saldo baixo · ${baixas.length}`],
-            ['todas', `Todas · ${accounts.length}`],
+            ['todas', `Todas · ${accounts.length}${sentToday.length ? ` (${sentToday.length} enviadas hoje)` : ''}`],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" className={chip(curView === id)} onClick={() => setView(id)}>
               {id === 'zeradas' && zeradas.length > 0 && <span className="uc-lamp uc-lamp-blink text-[#FF3B47]" />}
@@ -436,13 +439,14 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
         {/* Celular: cartões */}
         <ul className="m-0 mt-3 list-none space-y-2 p-0 md:hidden">
           {shown.map((a) => {
-            const locked = Boolean(a.problem) || busyAccounts.has(a.id)
+            const locked = Boolean(a.problem) || Boolean(a.sentToday) || busyAccounts.has(a.id)
             return (
               <li key={a.id} className={cn('rounded-[14px] border bg-[#0B0B0C] p-3', isPicked(a) ? 'border-[#D7141F]/60' : a.suggestion.level === 'zerada' ? 'border-[#FF3B47]/35' : 'border-[#222225]')}>
                 <div className="flex items-start gap-3">
                   <input type="checkbox" className={cn(check, 'mt-0.5')} aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} />
                   <div className="min-w-0 flex-1">
                     <b className="block truncate text-[14px] text-[#F7F5F1]">{a.clientName ?? a.name}</b>
+                    {a.sentToday && <SentTag at={a.sentToday} />}
                     <span className="block truncate text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span>
                   </div>
                   <DaysBadge a={a} />
@@ -451,7 +455,7 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
                   <p className="mt-2 text-[12px] text-[#FF8A90]">{a.problem}. <Link href={`/a/${ws}/relatorios`} className="underline">Corrigir</Link></p>
                 ) : (
                   <div className="mt-2.5 flex items-center gap-2">
-                    <span className="flex-1 text-[12px] text-[#AFAAA3]">{a.prepaid ? `Saldo ${formatBRL(a.balance)}` : 'Pós-paga'}{busyAccounts.has(a.id) ? ' · pedido aberto' : ''}</span>
+                    <span className="flex-1 text-[12px] text-[#AFAAA3]">{a.prepaid ? `Saldo ${formatBRL(a.balance)}` : 'Pós-paga'}{a.sentToday ? ' · já abastecida hoje' : busyAccounts.has(a.id) ? ' · pedido aberto' : ''}</span>
                     <input inputMode="decimal" aria-label={`Valor de ${a.clientName ?? a.name}`} className={cn(input, 'w-24 text-right')} disabled={locked} value={amountOf(a)} onChange={(e) => setAmounts({ ...amounts, [a.id]: e.target.value })} />
                     <button type="button" className={ghost} onClick={() => setRule(a)}>Regra</button>
                   </div>
@@ -476,16 +480,16 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
             </thead>
             <tbody>
               {shown.map((a) => {
-                const locked = Boolean(a.problem) || busyAccounts.has(a.id)
+                const locked = Boolean(a.problem) || Boolean(a.sentToday) || busyAccounts.has(a.id)
                 return (
-                  <tr key={a.id} className={cn('border-b border-[#1A1A1D] last:border-0', isPicked(a) && 'bg-[#D7141F]/[0.04]')}>
+                  <tr key={a.id} className={cn('border-b border-[#1A1A1D] last:border-0', isPicked(a) && 'bg-[#D7141F]/[0.04]', a.sentToday && 'opacity-60')}>
                     <td className="px-3 py-2.5"><input type="checkbox" className={check} aria-label={`Pedir Pix de ${a.clientName ?? a.name}`} disabled={locked} checked={isPicked(a)} onChange={(e) => setPicked({ ...picked, [a.id]: e.target.checked })} /></td>
-                    <td className="px-3 py-2.5"><b className="block text-[#F7F5F1]">{a.clientName ?? a.name}</b><span className="text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span></td>
+                    <td className="px-3 py-2.5"><b className="flex flex-wrap items-center gap-2 text-[#F7F5F1]">{a.clientName ?? a.name}{a.sentToday && <SentTag at={a.sentToday} />}</b><span className="text-[11px] text-[#8E8A86]">{a.name} · {a.externalId}</span></td>
                     <td className="px-3 py-2.5">{a.problem ? <span className="text-[#FF8A90]">{a.problem}. <Link href={`/a/${ws}/relatorios`} className="underline">Corrigir</Link></span> : a.groupName}</td>
                     <td className={cn('px-3 py-2.5 tabular-nums', a.suggestion.level === 'zerada' && 'font-bold text-[#FF8A90]')}>{a.prepaid ? formatBRL(a.balance) : 'Pós-paga'}</td>
                     <td className="px-3 py-2.5"><DaysBadge a={a} /></td>
                     <td className="px-3 py-2.5"><input inputMode="decimal" aria-label={`Valor de ${a.clientName ?? a.name}`} className={cn(input, 'w-24')} disabled={locked} value={amountOf(a)} onChange={(e) => setAmounts({ ...amounts, [a.id]: e.target.value })} /></td>
-                    <td className="px-3 py-2.5 text-[12px] text-[#AFAAA3]">{busyAccounts.has(a.id) ? 'Pedido aberto' : ruleText(a.rule)}</td>
+                    <td className="px-3 py-2.5 text-[12px] text-[#AFAAA3]">{a.sentToday ? 'Já abastecida hoje' : busyAccounts.has(a.id) ? 'Pedido aberto' : ruleText(a.rule)}</td>
                     <td className="px-3 py-2.5 text-right"><button type="button" className={ghost} onClick={() => setRule(a)}>Editar</button></td>
                   </tr>
                 )
@@ -570,6 +574,15 @@ export function PixScreen({ ws, error, accounts, open, history, config, testGrou
 
 const ruleText = (r: PixRule) =>
   r.dailyEnabled ? `${daysText(r.days)} · ${formatBRL(r.dailyAmount ?? r.fixedAmount ?? 0)}` : !r.active ? 'Desligada' : r.fixedAmount ? `Fixo ${formatBRL(r.fixedAmount)}` : `Completa ${r.targetDays} dias`
+
+/** Tag de conta que já recebeu Pix hoje (só um por conta por dia; o servidor também bloqueia). */
+function SentTag({ at, warn = false }: { at: string; warn?: boolean }) {
+  return (
+    <span className={cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em]', warn ? 'border-[#FBBF24]/50 bg-[#FBBF24]/10 text-[#FCD34D]' : 'border-[#34D399]/45 bg-[#34D399]/10 text-[#6EE7B7]')} title="Só um abastecimento por conta por dia">
+      ✓ {warn ? `Já enviado hoje ${at}` : `Enviado hoje ${at}`}
+    </span>
+  )
+}
 
 function DaysBadge({ a }: { a: PixAccount }) {
   const { level, daysLeft: d } = a.suggestion
@@ -685,13 +698,13 @@ function Stage({ t, extOn }: { t: TopupView; extOn: boolean }) {
   )
 }
 
-function List({ items, now, left, right, amount, extOn = false }: { items: TopupView[]; now: number; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode; extOn?: boolean }) {
+function List({ items, now, left, right, amount, extOn = false, sentOf }: { items: TopupView[]; now: number; left?: (t: TopupView) => React.ReactNode; right: (t: TopupView) => React.ReactNode; amount?: (t: TopupView) => React.ReactNode; extOn?: boolean; sentOf?: Map<string, string> }) {
   return (
     <ul className="m-0 mt-3 list-none space-y-2 p-0">
       {items.map((t) => (
         <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] border border-[#222225] bg-[#0B0B0C] px-3.5 py-3 text-[13px] transition-colors hover:border-[#2F2F33]">
           {left?.(t)}
-          <span className="min-w-[160px] flex-1"><b className="block text-[#F7F5F1]">{t.clientName}</b><span className="text-[11px] text-[#8E8A86]">{t.accountName} · {t.externalId}</span></span>
+          <span className="min-w-[160px] flex-1"><b className="flex flex-wrap items-center gap-2 text-[#F7F5F1]">{t.clientName}{sentOf?.get(t.accountId) && <SentTag at={sentOf.get(t.accountId)!} warn />}</b><span className="text-[11px] text-[#8E8A86]">{t.accountName} · {t.externalId}</span></span>
           <span className="min-w-[160px] flex-1 text-[12px] text-[#AFAAA3]">Grupo: {t.groupName}<span className="block text-[11px] text-[#8E8A86]">{ORIGIN[t.origin]}{t.status === 'aguardando_pix' ? ` · pedido ${ago(t.createdAt, now)}` : ''}{t.codeEnd ? ` · código …${t.codeEnd}` : ''}{t.via === 'colado' ? ' · colado à mão' : ''}{t.expiresAt ? ` · vence ${when(t.expiresAt)}` : ''}</span></span>
           {['aguardando_pix', 'recebido', 'agendado', 'enviando', 'falhou'].includes(t.status) && <Stage t={t} extOn={extOn} />}
           {amount ? amount(t) : <b className="tabular-nums text-[#F7F5F1]">{formatBRL(t.amount)}</b>}
