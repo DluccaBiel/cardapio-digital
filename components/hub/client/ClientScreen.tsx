@@ -31,7 +31,7 @@ import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
 import { formatBRL, pl } from '@/lib/format'
 import { PanelLinkModal } from '@/components/hub/client/PanelLinkModal'
-import { KIND_LABEL, costPerResult as kindCost, detailsOf, nodeResult, type KindTotal } from '@/lib/reports/campaign-results'
+import { KIND_LABEL, costPerResult as kindCost, detailsOf, estimateConversationRoas, nodeResult, type KindTotal } from '@/lib/reports/campaign-results'
 import { cn, Toast } from '@/components/hub/ui'
 
 export type ClientHeader = {
@@ -486,7 +486,7 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
           {!hasAccounts ? (
             <EmptyState ws={ws} />
           ) : tab === 'metricas' ? (
-            <MetricsPanel result={metrics} loading={loadingMetrics} onRetry={loadMetrics} />
+            <MetricsPanel result={metrics} loading={loadingMetrics} onRetry={loadMetrics} clientId={header.id} />
           ) : tab === 'campanhas' ? (
             <CampaignsPanel ws={ws} clientId={header.id} result={structure} loading={loadingStructure} onReload={loadStructure} />
           ) : (
@@ -581,7 +581,7 @@ function Delta({ cur, prev, invert = false }: { cur: number; prev: number; inver
   )
 }
 
-function MetricsPanel({ result, loading, onRetry }: { result: MetricsResult | null; loading: boolean; onRetry: () => void }) {
+function MetricsPanel({ result, loading, onRetry, clientId }: { result: MetricsResult | null; loading: boolean; onRetry: () => void; clientId: string }) {
   if (loading || !result) return <Loading label="Buscando métricas na Meta…" />
   if (!result.ok) return <ErrorBox message={result.error} onRetry={onRetry} />
   const c = result.current
@@ -670,6 +670,11 @@ function MetricsPanel({ result, loading, onRetry }: { result: MetricsResult | nu
         </>
       )}
 
+      {(() => {
+        const msg = kinds.find((k) => k.kind === 'messages')
+        return msg && msg.conversations > 0 ? <ConversationRoas clientId={clientId} spend={msg.spend} conversations={msg.conversations} campaigns={msg.campaigns} salesTicket={c.purchases > 0 ? c.revenue / c.purchases : null} /> : null
+      })()}
+
       <p className="mt-6 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#8E8A86]">Métricas de entrega e conversão</p>
       <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
         {cards.map((k) => (
@@ -693,6 +698,116 @@ function MetricsPanel({ result, loading, onRetry }: { result: MetricsResult | nu
       )}
       <DailyChart days={result.days} />
       <Warnings list={result.warnings} />
+    </div>
+  )
+}
+
+/**
+ * Expectativa de ROAS das campanhas de conversa (engajamento/mensagens com WhatsApp ou Direct).
+ * É uma ANÁLISE de possibilidade: a Meta não sabe quantas conversas viraram venda. Ticket e taxa ficam salvos
+ * neste navegador, por cliente.
+ */
+function ConversationRoas({ clientId, spend, conversations, campaigns, salesTicket }: { clientId: string; spend: number; conversations: number; campaigns: number; salesTicket: number | null }) {
+  const storeKey = `uc:conv-roas:${clientId}`
+  const [ticket, setTicket] = useState('')
+  const [rate, setRate] = useState('10')
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey) || 'null') as { ticket?: string; rate?: string } | null
+      setTicket(saved?.ticket ?? (salesTicket ? salesTicket.toFixed(2).replace('.', ',') : ''))
+      setRate(saved?.rate ?? '10')
+    } catch {
+      /* sem preferências salvas */
+    }
+  }, [storeKey, salesTicket])
+  const save = (t: string, r: string) => {
+    try {
+      localStorage.setItem(storeKey, JSON.stringify({ ticket: t, rate: r }))
+    } catch {
+      /* navegador sem armazenamento */
+    }
+  }
+  const num = (v: string) => Number(v.replace(/\./g, '').replace(',', '.')) || 0
+  const t = num(ticket)
+  const est = estimateConversationRoas(spend, conversations, t, num(rate))
+  const x = (n: number) => `${n.toFixed(2).replace('.', ',')}x`
+  const tone = (r: number) => (r >= 3 ? '#34D399' : r >= 1 ? '#FBBF24' : '#FF3B47')
+  const probable = est.scenarios[1]
+
+  return (
+    <div className="mt-6 rounded-[10px] border border-[#FBBF24]/30 bg-[#FBBF24]/[0.04] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#FBBF24]">💬 ROAS estimado por conversas · expectativa</p>
+          <p className="mt-1 text-[12px] text-[#AFAAA3]">
+            Análise de possibilidade, não venda registrada: a Meta conta as conversas iniciadas, mas não sabe quantas viraram venda. {campaigns} {pl(campaigns, 'campanha')} de conversa · {int(conversations)} {pl(conversations, 'conversa')} · gasto {formatBRL(spend)}.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <label className="block">
+          <span className="text-[10px] text-[#8E8A86]">Ticket médio do cliente (R$)</span>
+          <input
+            inputMode="decimal"
+            value={ticket}
+            placeholder="ex.: 150,00"
+            onChange={(e) => {
+              setTicket(e.target.value)
+              save(e.target.value, rate)
+            }}
+            className="mt-1 w-full rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-3 py-1.5 text-[13px] text-[#F7F5F1] outline-none focus:border-[#FBBF24]/60"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[10px] text-[#8E8A86]">Conversas que viram venda (%)</span>
+          <input
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => {
+              setRate(e.target.value)
+              save(ticket, e.target.value)
+            }}
+            className="mt-1 w-full rounded-full border border-[#2A2A2E] bg-[#0B0B0C] px-3 py-1.5 text-[13px] text-[#F7F5F1] outline-none focus:border-[#FBBF24]/60"
+          />
+        </label>
+        <div>
+          <span className="text-[10px] text-[#8E8A86]">Custo por conversa (real, da Meta)</span>
+          <p className="mt-1 text-[18px] font-bold tabular-nums text-[#F7F5F1]">{est.costPerConversation == null ? '—' : formatBRL(est.costPerConversation)}</p>
+        </div>
+      </div>
+
+      {t <= 0 ? (
+        <p className="mt-3 text-[12px] text-[#AFAAA3]">Informe o ticket médio para ver a expectativa de ROAS.</p>
+      ) : (
+        <>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {est.scenarios.map((sc) => (
+              <div key={sc.key} className={cn('rounded-[8px] border p-3', sc.key === 'provavel' ? 'border-[#FBBF24]/50 bg-[#111113]' : 'border-[#222225] bg-[#111113]')}>
+                <p className="text-[10px] text-[#8E8A86]">
+                  {sc.label} · {sc.rate.toLocaleString('pt-BR')}%
+                </p>
+                <p className="mt-1 text-[20px] font-bold tabular-nums" style={{ color: tone(sc.roas) }}>
+                  {x(sc.roas)}
+                </p>
+                <p className="text-[11px] text-[#AFAAA3]">
+                  ~{sc.sales.toLocaleString('pt-BR')} {pl(Math.round(sc.sales), 'venda')} · {formatBRL(sc.revenue)}
+                </p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-[12px] text-[#DCD8D1]">
+            Com {probable.rate.toLocaleString('pt-BR')}% das conversas virando venda, cada conversa vale em média {formatBRL(est.valuePerConversation)} e o ROAS possível fica em torno de{' '}
+            <b style={{ color: tone(probable.roas) }}>{x(probable.roas)}</b>.{' '}
+            {est.breakEvenRate != null && (
+              <>
+                Para empatar o investimento (ROAS 1), basta {est.breakEvenRate.toLocaleString('pt-BR')}% das conversas fecharem — ou o custo por conversa ficar até {formatBRL(est.breakEvenCost)}.
+              </>
+            )}
+          </p>
+          <p className="mt-1 text-[10px] text-[#8E8A86]">Expectativa calculada: conversas × taxa de fechamento × ticket médio ÷ investimento. Confirme com as vendas reais do cliente.</p>
+        </>
+      )}
     </div>
   )
 }
