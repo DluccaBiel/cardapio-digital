@@ -246,18 +246,29 @@ const THUMB_MS = 7_000
 /** Espera a promessa até `ms`; depois segue com o que já tem (a promessa continua só para preencher `into`). */
 const within = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => undefined), new Promise((ok) => setTimeout(ok, ms))])
 
-/** Detalhes do criativo de vários anúncios de uma vez (?ids=…, até 50 por chamada, 3 chamadas por vez). */
-async function adDetails(token: string, ids: string[], into: Map<string, RawAd>): Promise<void> {
+/**
+ * Detalhes do criativo de vários anúncios: a própria lista de anúncios da conta filtrada por id (até 50 por chamada,
+ * 3 por vez). Desde 12/2026 a Meta recusa o parâmetro `ids` (v26+). Se o filtro for recusado, lê anúncio por anúncio.
+ */
+async function adDetails(token: string, actId: string, ids: string[], into: Map<string, RawAd>): Promise<void> {
   const chunks: string[][] = []
   for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50))
+  const one = async (id: string) => {
+    try {
+      into.set(id, await graphGet<RawAd>(`${G()}/${id}?${authParams(token, { fields: AD_DETAIL_FIELDS })}`))
+    } catch {
+      // fica com a miniatura simples
+    }
+  }
   await Promise.all(
     Array.from({ length: Math.min(3, chunks.length) }, async () => {
       for (let c = chunks.shift(); c; c = chunks.shift()) {
         try {
-          const r = await graphGet<Record<string, RawAd>>(`${G()}/?${authParams(token, { ids: c.join(','), fields: AD_DETAIL_FIELDS })}`)
-          for (const [id, ad] of Object.entries(r ?? {})) if (ad && typeof ad === 'object') into.set(id, ad)
+          const filtering = JSON.stringify([{ field: 'ad.id', operator: 'IN', value: c }])
+          const rows = await listAll<RawAd>(`${G()}/${actId}/ads?${authParams(token, { fields: `id,${AD_DETAIL_FIELDS}`, filtering, limit: '50' })}`, 2)
+          for (const ad of rows) if (ad?.id) into.set(ad.id, ad)
         } catch {
-          // fica com a miniatura simples desse lote
+          for (let i = 0; i < c.length; i += 8) await Promise.all(c.slice(i, i + 8).map(one))
         }
       }
     }),
@@ -291,7 +302,7 @@ async function fetchAds(token: string, actId: string, spent: Promise<Set<string>
     .sort((a, b) => Number(b.effective_status === 'ACTIVE') - Number(a.effective_status === 'ACTIVE'))
     .slice(0, 150)
   const details = new Map<string, RawAd>()
-  if (important.length) await within(adDetails(token, important.map((a) => a.id), details), DETAIL_MS)
+  if (important.length) await within(adDetails(token, actId, important.map((a) => a.id), details), DETAIL_MS)
   const rows = ads.map((ad) => {
     const d = details.get(ad.id)
     const creative = d?.creative ?? ad.creative

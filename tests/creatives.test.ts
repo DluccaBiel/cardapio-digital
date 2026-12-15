@@ -15,10 +15,21 @@ function fakeMeta(opts: { slowDetails?: boolean; detailsFail?: boolean } = {}) {
   ]
   const fetchMock = vi.fn(async (url: string) => {
     const u = new URL(url)
-    calls.push(u.pathname + (u.searchParams.get('ids') ? '?ids' : ''))
+    calls.push(u.pathname + (u.searchParams.get('filtering') ? '?filtering' : ''))
+    if (u.searchParams.get('ids')) return new Response(JSON.stringify({ error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }), { status: 400 })
     if (u.pathname.endsWith('/campaigns')) return json({ data: [{ id: 'c1', name: 'Campanha', effective_status: 'ACTIVE', objective: 'OUTCOME_SALES' }] })
     if (u.pathname.endsWith('/adsets')) return json({ data: [{ id: 's1', name: 'Conjunto', campaign_id: 'c1', effective_status: 'ACTIVE' }] })
     if (u.pathname.endsWith('/insights')) return json({ data: [{ ad_id: '900', spend: '50' }, { ad_id: '1003', spend: '10' }] })
+    if (u.pathname.endsWith('/ads') && u.searchParams.get('filtering')) {
+      if (opts.detailsFail) return new Response(JSON.stringify({ error: { code: 1, message: 'Please reduce the amount of data' } }), { status: 500 })
+      if (opts.slowDetails) await new Promise((ok) => setTimeout(ok, 20_000))
+      const ids = JSON.parse(u.searchParams.get('filtering')!)[0].value as string[]
+      return json({ data: ids.map((id) => ({ id, preview_shareable_link: `https://fb.me/adspreview/${id}`, creative: { id: `cr${id}`, image_url: `https://scontent.fbcdn.net/full/${id}.jpg` } })) })
+    }
+    if (/\/\d+$/.test(u.pathname) && !u.pathname.endsWith('/act_1')) {
+      if (opts.slowDetails) await new Promise((ok) => setTimeout(ok, 20_000))
+      if (opts.detailsFail) return new Response(JSON.stringify({ error: { code: 1, message: 'x' } }), { status: 500 })
+    }
     if (u.pathname.endsWith('/ads')) {
       const after = Number(u.searchParams.get('after') || 0)
       const page = ads.slice(after, after + 500)
@@ -50,7 +61,7 @@ describe('criativos do cliente', () => {
     expect(a.link).toBe('https://fb.me/adspreview/900')
     expect(ads.find((x) => x.id === '1003')!.link).toBe('https://fb.me/adspreview/1003') // pausado com gasto no período
     expect(ads.find((x) => x.id === '1500')!.link ?? null).toBeNull() // antigo sem gasto: só a lista leve
-    expect(calls.filter((c) => c.endsWith('?ids'))).toHaveLength(1) // 3 anúncios importantes = 1 lote
+    expect(calls.filter((c) => c.endsWith('?filtering'))).toHaveLength(1) // 3 anúncios importantes = 1 lote
   })
 
   it('Meta lenta nos detalhes: a tela abre em ~12 s com a imagem simples (nunca fica carregando)', async () => {
