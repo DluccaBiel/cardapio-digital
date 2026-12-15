@@ -71,6 +71,12 @@ async function clientCtx(ws: string, clientId: string): Promise<Ctx | { error: s
 
 const errText = (e: unknown) => (e instanceof MetaError ? e.message : 'Falha ao consultar a Meta.')
 
+/** Prazo por conta: se a Meta não responder, a tela mostra o aviso em vez de ficar carregando para sempre. */
+const ACCOUNT_MS = 60_000
+function inTime<T>(p: Promise<T>): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new MetaError('a Meta demorou mais de 1 minuto para responder. Tente de novo.')), ACCOUNT_MS))])
+}
+
 export type MetricsResult =
   | { ok: true; range: Range; prev: Range; current: Metrics; previous: Metrics; days: DayPoint[]; accounts: number; warnings: string[]; empty: boolean; kinds: KindTotal[]; prevKinds: KindTotal[] }
   | { ok: false; error: string }
@@ -95,7 +101,7 @@ export async function clientMetricsAction(ws: string, clientId: string, input: u
       const token = ctx.tokenFor(a)
       if (!token) return void warnings.push(`${a.name}: sem conexão ativa com o Facebook.`)
       try {
-        const [c, p, cc, pc] = await Promise.all([
+        const [c, p, cc, pc] = await inTime(Promise.all([
           fetchAccountSeries(token, a.external_account_id, r.cur.since, r.cur.until),
           fetchAccountSeries(token, a.external_account_id, r.prev.since, r.prev.until),
           // Resultado de cada campanha pelo PRÓPRIO objetivo (vendas, conversas, tráfego, engajamento…).
@@ -104,7 +110,7 @@ export async function clientMetricsAction(ws: string, clientId: string, input: u
             return [] as CampaignSummary[]
           }),
           fetchCampaignResults(token, a.external_account_id, r.prev.since, r.prev.until).catch(() => [] as CampaignSummary[]),
-        ])
+        ]))
         camps.push(...cc)
         prevCamps.push(...pc)
         cur = addBase(cur, c.totals)
@@ -148,7 +154,7 @@ export async function clientStructureAction(ws: string, clientId: string, input:
       const token = ctx.tokenFor(a)
       if (!token) return void warnings.push(`${a.name}: sem conexão ativa com o Facebook.`)
       try {
-        campaigns.push(...(await fetchStructure(token, a.external_account_id, r.cur.since, r.cur.until)))
+        campaigns.push(...(await inTime(fetchStructure(token, a.external_account_id, r.cur.since, r.cur.until))))
         okCount += 1
       } catch (e) {
         warnings.push(`${a.name}: ${errText(e)}`)

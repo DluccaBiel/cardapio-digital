@@ -26,7 +26,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { syncMetaAction } from '@/app/a/[ws]/meta-actions'
-import { clientMetricsAction, clientStatusAction, clientStructureAction, type MetricsResult, type StructureResult } from '@/app/a/[ws]/clientes/[id]/actions'
+import type { MetricsResult, StatusResult, StructureResult } from '@/app/a/[ws]/clientes/[id]/actions'
 import type { DayPoint, Metrics, StructNode } from '@/lib/meta/insights'
 import { clientHealth, HEALTH_COLOR, HEALTH_LABEL } from '@/lib/health'
 import { formatBRL, pl } from '@/lib/format'
@@ -178,6 +178,26 @@ function cacheClear(prefix: string) {
   }
 }
 
+/**
+ * Leitura ao vivo por GET (várias ao mesmo tempo; não esperam "Sincronizar" nem outra leitura terminar).
+ * Prazo de 100 s: depois disso mostra o erro com "Tentar de novo" — nunca fica carregando para sempre.
+ */
+async function liveFetch<T extends { ok: boolean }>(ws: string, clientId: string, kind: 'metrics' | 'structure' | 'status', period?: unknown): Promise<T> {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), 100_000)
+  try {
+    const q = new URLSearchParams({ kind, ...(period ? { period: JSON.stringify(period) } : {}) })
+    const r = await fetch(`/a/${encodeURIComponent(ws)}/clientes/${encodeURIComponent(clientId)}/dados?${q}`, { signal: ctl.signal, cache: 'no-store' })
+    if (r.status === 401 || r.redirected) return { ok: false, error: 'Sessão expirada. Entre de novo.' } as unknown as T
+    if (!r.ok) return { ok: false, error: `O servidor não respondeu (${r.status}). Tente de novo.` } as unknown as T
+    return (await r.json()) as T
+  } catch {
+    return { ok: false, error: 'A Meta demorou demais para responder. Tente de novo.' } as unknown as T
+  } finally {
+    clearTimeout(t)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // tela
 // ---------------------------------------------------------------------------
@@ -224,9 +244,9 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
     const cached = cacheGet<MetricsResult>(key)
     setMetrics(cached)
     setLoadingMetrics(!cached)
-    clientMetricsAction(ws, header.id, period)
+    liveFetch<MetricsResult>(ws, header.id, 'metrics', period)
       .then((res) => {
-        if (res.ok || !cached) cacheSet(key, res)
+        if (res.ok) cacheSet(key, res)
         if (alive) setMetrics(res.ok || !cached ? res : cached)
       })
       .catch(() => undefined)
@@ -246,9 +266,9 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
     const cached = cacheGet<StructureResult>(key)
     setStructure(cached)
     setLoadingStructure(!cached)
-    clientStructureAction(ws, header.id, period)
+    liveFetch<StructureResult>(ws, header.id, 'structure', period)
       .then((res) => {
-        if (res.ok || !cached) cacheSet(key, res)
+        if (res.ok) cacheSet(key, res)
         if (alive) setStructure(res.ok || !cached ? res : cached)
       })
       .catch(() => undefined)
@@ -466,11 +486,11 @@ export function ClientScreen({ ws, header, canSync, canShare = false, initialTab
           {!hasAccounts ? (
             <EmptyState ws={ws} />
           ) : tab === 'metricas' ? (
-            <MetricsPanel result={metrics} loading={loadingMetrics} />
+            <MetricsPanel result={metrics} loading={loadingMetrics} onRetry={loadMetrics} />
           ) : tab === 'campanhas' ? (
             <CampaignsPanel ws={ws} clientId={header.id} result={structure} loading={loadingStructure} onReload={loadStructure} />
           ) : (
-            <CreativesPanel result={structure} loading={loadingStructure} />
+            <CreativesPanel result={structure} loading={loadingStructure} onRetry={loadStructure} />
           )}
         </div>
       </div>
@@ -561,9 +581,9 @@ function Delta({ cur, prev, invert = false }: { cur: number; prev: number; inver
   )
 }
 
-function MetricsPanel({ result, loading }: { result: MetricsResult | null; loading: boolean }) {
+function MetricsPanel({ result, loading, onRetry }: { result: MetricsResult | null; loading: boolean; onRetry: () => void }) {
   if (loading || !result) return <Loading label="Buscando métricas na Meta…" />
-  if (!result.ok) return <ErrorBox message={result.error} />
+  if (!result.ok) return <ErrorBox message={result.error} onRetry={onRetry} />
   const c = result.current
   const p = result.previous
   const roasTone = c.roas >= 3 ? '#34D399' : c.roas >= 1 ? '#FBBF24' : c.spend > 0 ? '#FF3B47' : '#8E8A86'
@@ -794,7 +814,7 @@ function useLiveStatuses(ws: string, clientId: string, enabled: boolean) {
     let alive = true
     const tick = async () => {
       if (document.visibilityState !== 'visible') return
-      const res = await clientStatusAction(ws, clientId)
+      const res = await liveFetch<StatusResult>(ws, clientId, 'status')
       if (!alive) return
       if (res.ok) {
         setStatuses(res.statuses)
@@ -980,7 +1000,7 @@ const SORTS: { id: SortBy; label: string }[] = [
   { id: 'ctr', label: 'Maior CTR' },
 ]
 
-function CreativesPanel({ result, loading }: { result: StructureResult | null; loading: boolean }) {
+function CreativesPanel({ result, loading, onRetry }: { result: StructureResult | null; loading: boolean; onRetry: () => void }) {
   const [filter, setFilter] = useState<Filter>('todos')
   const [sortBy, setSortBy] = useState<SortBy>('purchases')
 
@@ -992,7 +1012,7 @@ function CreativesPanel({ result, loading }: { result: StructureResult | null; l
   }, [result])
 
   if (loading || !result) return <Loading label="Carregando criativos…" />
-  if (!result.ok) return <ErrorBox message={result.error} />
+  if (!result.ok) return <ErrorBox message={result.error} onRetry={onRetry} />
 
   const list = ads
     .filter((a) => passes(filter, a.status))
