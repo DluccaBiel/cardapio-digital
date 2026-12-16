@@ -1,11 +1,13 @@
-// Abastecimento PIX — coleta 100% automática (v0.16.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.17.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
 const locked = (fn) => (chain = chain.then(fn, fn))
 // Link de Pix pendente (EBANX/dLocal) cujo código JÁ foi usado num abastecimento anterior: a Meta continua mostrando
 // esse Pix como pendente enquanto o cliente não paga. Não serve para um pedido novo (16/12/2026, Ilhas Caipiras).
-const payKey = (u) => { try { const x = new URL(u); return x.hostname + x.pathname } catch { return String(u || '') } }
+// pay.dlocal.com: o caminho já identifica o Pix (N-…). Nas outras telas (facebook.dlocal.com/fb-payments, EBANX) o Pix
+// está nos parâmetros, então o endereço inteiro é a chave.
+const payKey = (u) => { try { const x = new URL(u); return x.hostname === 'pay.dlocal.com' ? x.hostname + x.pathname : x.hostname + x.pathname + x.search } catch { return String(u || '') } }
 const USED_TTL = 7 * 24 * 60 * 60_000
 const edit = (name, fn) => locked(async () => { const o = (await chrome.storage.local.get(name))[name] || {}; const r = await fn(o); await chrome.storage.local.set({ [name]: o }); return r })
 
@@ -53,13 +55,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (mine?.id && msg.failed) {
         const { key, retryAt = {}, usedPay = {}, reported = {}, soon = {} } = await chrome.storage.local.get(['key', 'retryAt', 'usedPay', 'reported', 'soon'])
         let line = String(msg.line)
-        if (msg.used && mine.url) {
+        if ((msg.used || mine.reuse) && mine.url) {
           // Pix pendente antigo, já enviado antes: nunca mais usa esse link. Tenta de novo em 30 s: lê outro pendente
           // do mesmo valor ou, se não houver, gera um Pix novo.
           usedPay[mine.url] = Date.now()
           for (const k of Object.keys(usedPay)) if (Date.now() - usedPay[k] > USED_TTL) delete usedPay[k]
           retryAt[mine.id] = soon[mine.id] = Date.now() + 30_000
-          line = `o Pix pendente de ${mine.amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} desta conta é um código JÁ enviado em outro abastecimento (o cliente ainda não pagou aquele). Não reenvio: procuro outro pendente ou gero um Pix novo em 30 s.`
+          const v = mine.amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+          line = msg.used
+            ? `o Pix pendente de ${v} desta conta é um código JÁ enviado em outro abastecimento (o cliente ainda não pagou aquele). Não reenvio: procuro outro pendente ou gero um Pix novo em 30 s.`
+            : `o Pix pendente antigo de ${v} desta conta não serviu (${String(msg.line).slice(0, 120)}). Não uso mais ele: procuro outro pendente ou gero um Pix novo em 30 s.`
         } else {
           // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
           retryAt[mine.id] = Date.now() + 15 * 60_000 // a próxima volta lê o Pix pendente da Meta em vez de criar outro
@@ -102,7 +107,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (u.protocol !== 'https:' || !(third || pay)) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
       const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
       const tab = win.tabs[0]
-      await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id, url: payKey(u.href) } })
+      await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id, url: payKey(u.href), reuse: Boolean(msg.reuse) } })
       return { ok: true }
     })().then(reply)
     return true
@@ -131,6 +136,14 @@ const SCREEN_PARALLEL = 3
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
 const ensureAlarm = () => chrome.alarms.create(AUTO, { periodInMinutes: 0.5 })
 chrome.runtime.onInstalled.addListener(ensureAlarm)
+// v0.17.0: a v0.15/0.16 marcava "pode ter gerado" quando um Pix pendente ANTIGO não abria (nada novo tinha sido criado),
+// e o pedido ficava 3 h só procurando. Essas marcas têm o mesmo horário do aviso (reported): limpa só elas.
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason !== 'update') return
+  const { maybe = {}, reported = {}, retryAt = {} } = await chrome.storage.local.get(['maybe', 'reported', 'retryAt'])
+  for (const id of Object.keys(maybe)) if (reported[id] === maybe[id]) { delete maybe[id]; delete retryAt[id] }
+  await chrome.storage.local.set({ maybe, retryAt })
+})
 chrome.runtime.onStartup.addListener(ensureAlarm)
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
 // Garante o relógio sempre que o service worker sobe (recarga, atualização, Chrome reaberto): sem ele a coleta para em silêncio.
@@ -253,16 +266,23 @@ async function stalePending(key) {
     return out
   })
   if (!old.length) return
-  const { maybe = {}, retryAt = {} } = await chrome.storage.local.get(['maybe', 'retryAt'])
+  const { maybe = {}, retryAt = {}, usedPay = {}, soon = {} } = await chrome.storage.local.get(['maybe', 'retryAt', 'usedPay', 'soon'])
   for (const x of old) {
     if (x.win) await chrome.windows.remove(x.win).catch(() => undefined)
     else if (x.close && x.tab) await chrome.tabs.remove(x.tab).catch(() => undefined)
-    if (x.id) { maybe[x.id] = maybe[x.id] || Date.now(); retryAt[x.id] = Date.now() + 3 * 60_000 }
+    if (!x.id) continue
+    // Pix pendente ANTIGO que não abriu o código (ex.: "Data de vencimento indisponível"): nada novo foi criado agora.
+    // Descarta esse link e tenta de novo em 30 s (outro pendente ou um Pix novo).
+    if (x.reuse && x.url) { usedPay[x.url] = Date.now(); retryAt[x.id] = soon[x.id] = Date.now() + 30_000; continue }
+    maybe[x.id] = maybe[x.id] || Date.now(); retryAt[x.id] = Date.now() + 3 * 60_000
   }
+  await chrome.storage.local.set({ usedPay, soon })
   const { reported = {} } = await chrome.storage.local.get('reported')
   for (const x of old) if (x.id) reported[x.id] = Date.now()
   await chrome.storage.local.set({ maybe, retryAt, reported })
-  const items = old.filter((x) => x.id).map((x) => ({ id: x.id, message: 'a tela do Pix (EBANX/dLocal) não respondeu em 4 min. Pode ter gerado um Pix: tento ler o pendente de novo em 3 min, sem criar outro.' }))
+  const items = old.filter((x) => x.id).map((x) => ({ id: x.id, message: x.reuse
+    ? 'o Pix pendente antigo desta conta não mostrou o código em 4 min (deve estar vencido). Não uso mais ele: procuro outro pendente ou gero um Pix novo em 30 s.'
+    : 'a tela do Pix (EBANX/dLocal) não respondeu em 4 min. Pode ter gerado um Pix: tento ler o pendente de novo em 3 min, sem criar outro.' }))
   if (key && items.length) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items }) }).catch(() => undefined)
 }
 

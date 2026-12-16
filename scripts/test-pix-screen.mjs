@@ -32,7 +32,9 @@ let pendingHost = 'ebanx' // 'dlocal' = link do pendente em pay.dlocal.com (vouc
 const DL = (n) => `https://pay.dlocal.com/apm-frontend/voucher/N-${n}?source=gmf`
 const pendLink = (n) => (pendingHost === 'dlocal' ? DL(n) : EB(n))
 const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type="application/json">{"node":{"__isXFBIPaymentSettingsCard":"XFBPaymentSettingsPendingPaymentsCard","transactions":{"nodes":[{"credential":{"display_name":"PIX","instrument_type":"PIX"},"total_amount":{"formatted_amount":"R$${pendingAmount},00"},"altpay_metadata":{"due_date":"2026-12-15","download_link":${JSON.stringify(pendLink(pendingAmount)).replace(/\//g, '\\/')}}}]}}}</script>` : ''
-const pendingHtml = () => pendingData() + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3><div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
+let deadAmount = 0 // Pix morto ("Data de vencimento indisponível") de mesmo valor na lista
+const deadHtml = () => deadAmount ? `<div><div><span>PIX: R$${deadAmount},00</span><span>Data de vencimento indisponível</span></div><div role="button" id="dead"><span>Mais opções</span></div></div>` : ''
+const pendingHtml = () => pendingData() + (deadAmount && !pendingAmount ? '<h3>Fundos pré-pagos pendentes</h3>' + deadHtml() : '') + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3>${deadHtml()}<div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
 const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div><h3>Fundos disponíveis</h3><div role="button"><span>Mais opções</span></div></div><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div>${pendingHtml()}<h3>Atividade de pagamento</h3><script>
 const more = document.getElementById('more')
 if (more) more.onclick = () => { const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.innerHTML = '<a href="${SHIM(pendLink(pendingAmount))}" target="_blank"><span>Baixar</span></a>'; document.body.append(m) }
@@ -191,6 +193,20 @@ try {
   await reset(); pendingHost = 'dlocal'
   const r15 = await tick(); await waitCap(c0 + 1, 60000)
   log(captured.length === c0 + 1 && captured[c0].code === pix('E110') && created.length === k0 + 1, `próxima rodada ignora o pendente usado e gera um Pix novo (${created.length - k0} criado) — ${r15.split('\n').pop()}`)
+
+  // Pix morto na lista ("Data de vencimento indisponível", visto em 16/12/2026): ignora e gera um novo
+  queue = [{ id: 'i', account_id: D, account_name: 'Conta D', client_name: 'Cliente I', amount: 110 }]
+  await reset(); usedCodes.clear(); pendingAmount = 0; deadAmount = 110; pendingVia = 'menu'; pendingHost = 'ebanx'; mode = 'anchor'
+  c0 = captured.length; k0 = created.length
+  const r16 = await tick(); await waitCap(c0 + 1, 60000)
+  log(captured.length === c0 + 1 && captured[c0].code === pix('E110') && created.length === k0 + 1, `pendente "vencimento indisponível": ignora e gera um Pix novo — ${r16.split('\n').pop()}`)
+  deadAmount = 0
+
+  // Pendente antigo cuja tela não mostra o código em 4 min: descarta o link, sem "pode ter gerado", e tenta em 30 s
+  await sw.evaluate(() => chrome.storage.local.set({ pending: { 999: { id: 'j', account_id: '1', amount: 110, client_name: 'J', at: Date.now() - 5 * 60_000, close: true, url: 'facebook.dlocal.com/fb-payments?x=1', reuse: true } }, maybe: {} }))
+  await tick()
+  const sj = await sw.evaluate(() => chrome.storage.local.get(['maybe', 'usedPay', 'retryAt']))
+  log(!sj.maybe.j && sj.usedPay['facebook.dlocal.com/fb-payments?x=1'] && sj.retryAt.j - Date.now() < 40_000, 'pendente antigo que não abriu: descarta o link e tenta de novo em 30 s (não fica só procurando)')
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
 } finally {
