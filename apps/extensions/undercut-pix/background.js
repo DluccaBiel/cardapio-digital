@@ -1,8 +1,12 @@
-// Abastecimento PIX — coleta 100% automática (v0.15.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.16.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
 const locked = (fn) => (chain = chain.then(fn, fn))
+// Link de Pix pendente (EBANX/dLocal) cujo código JÁ foi usado num abastecimento anterior: a Meta continua mostrando
+// esse Pix como pendente enquanto o cliente não paga. Não serve para um pedido novo (16/12/2026, Ilhas Caipiras).
+const payKey = (u) => { try { const x = new URL(u); return x.hostname + x.pathname } catch { return String(u || '') } }
+const USED_TTL = 7 * 24 * 60 * 60_000
 const edit = (name, fn) => locked(async () => { const o = (await chrome.storage.local.get(name))[name] || {}; const r = await fn(o); await chrome.storage.local.set({ [name]: o }); return r })
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -47,11 +51,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (mine?.close) setTimeout(() => (mine.win ? chrome.windows.remove(mine.win) : chrome.tabs.remove(sender.tab.id)).catch(() => undefined), msg.keep || 4000) // aba aberta pela coleta automática
       if (mine && msg.line) await chrome.storage.local.set({ screenLast: { at: Date.now(), line: `${mine.client_name}: ${msg.line}` } })
       if (mine?.id && msg.failed) {
-        // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
-        const { key, retryAt = {} } = await chrome.storage.local.get(['key', 'retryAt'])
-        retryAt[mine.id] = Date.now() + 15 * 60_000 // a próxima volta lê o Pix pendente da Meta em vez de criar outro
-        await chrome.storage.local.set({ retryAt })
-        if (key) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items: [{ id: mine.id, message: String(msg.line).slice(0, 300) }] }) }).catch(() => undefined)
+        const { key, retryAt = {}, usedPay = {}, reported = {}, soon = {} } = await chrome.storage.local.get(['key', 'retryAt', 'usedPay', 'reported', 'soon'])
+        let line = String(msg.line)
+        if (msg.used && mine.url) {
+          // Pix pendente antigo, já enviado antes: nunca mais usa esse link. Tenta de novo em 30 s: lê outro pendente
+          // do mesmo valor ou, se não houver, gera um Pix novo.
+          usedPay[mine.url] = Date.now()
+          for (const k of Object.keys(usedPay)) if (Date.now() - usedPay[k] > USED_TTL) delete usedPay[k]
+          retryAt[mine.id] = soon[mine.id] = Date.now() + 30_000
+          line = `o Pix pendente de ${mine.amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} desta conta é um código JÁ enviado em outro abastecimento (o cliente ainda não pagou aquele). Não reenvio: procuro outro pendente ou gero um Pix novo em 30 s.`
+        } else {
+          // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
+          retryAt[mine.id] = Date.now() + 15 * 60_000 // a próxima volta lê o Pix pendente da Meta em vez de criar outro
+        }
+        reported[mine.id] = Date.now() // a rodada que abriu esta tela não pode apagar este aviso com "lendo o código dele"
+        await chrome.storage.local.set({ retryAt, usedPay, reported, soon })
+        if (key) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items: [{ id: mine.id, message: line.slice(0, 300) }] }) }).catch(() => undefined)
       }
       return true
     })().then(reply)
@@ -59,7 +74,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   // Aba de geração PELA TELA: qual pedido ela representa.
   if (msg.type === 'screenJobForMe') {
-    ;(async () => { const { screenJobs = {} } = await chrome.storage.local.get('screenJobs'); const j = sender.tab && screenJobs[sender.tab.id]; return j && Date.now() - j.at < 11 * 60_000 ? j : null })().then(reply)
+    ;(async () => {
+      const { screenJobs = {}, usedPay = {} } = await chrome.storage.local.get(['screenJobs', 'usedPay'])
+      const j = sender.tab && screenJobs[sender.tab.id]
+      return j && Date.now() - j.at < 11 * 60_000 ? { ...j, used: Object.keys(usedPay).filter((k) => Date.now() - usedPay[k] < USED_TTL) } : null
+    })().then(reply)
     return true
   }
   if (msg.type === 'screenStep') {
@@ -83,7 +102,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (u.protocol !== 'https:' || !(third || pay)) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
       const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
       const tab = win.tabs[0]
-      await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id } })
+      await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id, url: payKey(u.href) } })
       return { ok: true }
     })().then(reply)
     return true
@@ -200,7 +219,9 @@ self.ucAutoTick = async function () {
     }))
     for (const it of todo) if (result[it.id]) lines.push(result[it.id])
     const { retryAt: t = {} } = await chrome.storage.local.get('retryAt')
-    for (const it of todo) t[it.id] = nextTry(result[it.id], Date.now())
+    const { soon = {} } = await chrome.storage.local.get('soon')
+    for (const it of todo) t[it.id] = soon[it.id] && Date.now() - soon[it.id] < 5 * 60_000 ? soon[it.id] : nextTry(result[it.id], Date.now())
+    for (const it of todo) delete soon[it.id]
     // Pedido que PODE ter criado um Pix: nas próximas 3 h só procura o Pix pendente na Meta, nunca cria outro.
     const { maybe: mb = {} } = await chrome.storage.local.get('maybe')
     for (const id of Object.keys(mb)) if (Date.now() - mb[id] > 3 * 60 * 60_000) delete mb[id]
@@ -210,7 +231,7 @@ self.ucAutoTick = async function () {
       // Só o que é dúvida de verdade (não "abrindo a tela do Pix", que segue sozinho e guarda o código depois).
       else if (l && /Pode ter gerado|demorou demais|Pix gerado, mas/.test(l) && !mb[it.id]) mb[it.id] = Date.now()
     }
-    await chrome.storage.local.set({ retryAt: t, maybe: mb, autoLast: { at: Date.now(), lines } })
+    await chrome.storage.local.set({ retryAt: t, maybe: mb, soon, autoLast: { at: Date.now(), lines } })
     await reportLines(key, todo, lines)
     return lines.join('\n')
   } finally {
@@ -238,14 +259,20 @@ async function stalePending(key) {
     else if (x.close && x.tab) await chrome.tabs.remove(x.tab).catch(() => undefined)
     if (x.id) { maybe[x.id] = maybe[x.id] || Date.now(); retryAt[x.id] = Date.now() + 3 * 60_000 }
   }
-  await chrome.storage.local.set({ maybe, retryAt })
+  const { reported = {} } = await chrome.storage.local.get('reported')
+  for (const x of old) if (x.id) reported[x.id] = Date.now()
+  await chrome.storage.local.set({ maybe, retryAt, reported })
   const items = old.filter((x) => x.id).map((x) => ({ id: x.id, message: 'a tela do Pix (EBANX/dLocal) não respondeu em 4 min. Pode ter gerado um Pix: tento ler o pendente de novo em 3 min, sem criar outro.' }))
   if (key && items.length) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items }) }).catch(() => undefined)
 }
 
 /** Conta ao Undercut o que aconteceu com cada pedido (aparece na tela, inclusive no celular). Nunca manda código Pix. */
 async function reportLines(key, todo, lines) {
+  const { reported = {} } = await chrome.storage.local.get('reported')
+  for (const id of Object.keys(reported)) if (Date.now() - reported[id] > 10 * 60_000) delete reported[id]
+  await chrome.storage.local.set({ reported })
   const items = todo
+    .filter((i) => !(reported[i.id] && Date.now() - reported[i.id] < 3 * 60_000)) // a tela do Pix já contou algo mais novo
     .map((i) => {
       const mine = lines.filter((l) => l.startsWith(`${i.client_name}:`))
       const line = mine.length ? mine[mine.length - 1].slice(i.client_name.length + 1).trim() : lines.length === 1 ? lines[0] : ''
