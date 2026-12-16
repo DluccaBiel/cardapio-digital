@@ -104,15 +104,15 @@ export async function setWebhook(name: string, url: string): Promise<void> {
 }
 
 /** Pede o QR (data URL) — ou null se a instância já está conectada. */
-export async function connect(name: string): Promise<{ qr: string | null; state: EvoState | null }> {
-  const r = await call<any>(`/instance/connect/${enc(name)}`)
+export async function connect(name: string, timeoutMs?: number): Promise<{ qr: string | null; state: EvoState | null }> {
+  const r = await call<any>(`/instance/connect/${enc(name)}`, { timeoutMs })
   const state = (r?.instance?.state ?? r?.state ?? null) as EvoState | null
   const b64: string | null = r?.base64 ?? r?.qrcode?.base64 ?? null
   return { qr: b64 ? (b64.startsWith('data:') ? b64 : `data:image/png;base64,${b64}`) : null, state }
 }
 
-export async function connectionState(name: string): Promise<EvoState> {
-  const r = await call<any>(`/instance/connectionState/${enc(name)}`)
+export async function connectionState(name: string, timeoutMs?: number): Promise<EvoState> {
+  const r = await call<any>(`/instance/connectionState/${enc(name)}`, { timeoutMs })
   return (r?.instance?.state ?? r?.state ?? 'close') as EvoState
 }
 

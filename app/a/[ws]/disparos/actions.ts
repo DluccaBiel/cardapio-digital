@@ -10,6 +10,7 @@ import { createAdminClient } from '../../../../lib/supabaseAdmin'
 import { createServerClient } from '../../../../lib/supabaseServer'
 import { whatsappTick } from '../../../../lib/whatsapp/dispatch'
 import { disconnect, refreshStatus, startConnect } from '../../../../lib/whatsapp/session'
+import { activate, type ActivatePhase } from '../../../../lib/whatsapp/activate'
 
 type Fail = { ok: false; error: string }
 const MANAGERS = ['owner', 'coordenador']
@@ -51,6 +52,25 @@ export async function whatsappConnectAction(ws: string, connect: boolean): Promi
     return { ok: true, session: live.session, workerOnline: live.apiOnline, configured: live.configured, apiError: live.error }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Não consegui falar com o servidor do WhatsApp.' }
+  }
+}
+
+/**
+ * Botão "Ativar WhatsApp": religa o número com a sessão salva (sem QR). Se o servidor do WhatsApp não responde,
+ * deixa um pedido para o vigia do PC religar Docker/Evolution/túnel. request=false = só conferir de novo.
+ */
+export async function whatsappActivateAction(
+  ws: string,
+  request: boolean,
+): Promise<({ ok: true; phase: ActivatePhase; askedPc: boolean } & WhatsappStatusView) | Fail> {
+  const c = await ctx(ws)
+  if ('error' in c) return { ok: false, error: c.error! }
+  try {
+    const r = await activate(createAdminClient(), c.workspace.id, { request: request === true, actorId: c.userId })
+    const live = r.live
+    return { ok: true, phase: r.phase, askedPc: r.askedPc, session: live.session, workerOnline: live.apiOnline, configured: live.configured, apiError: live.error }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não consegui ativar o WhatsApp.' }
   }
 }
 

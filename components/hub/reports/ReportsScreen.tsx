@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Pause,
   Play,
+  Power,
   RefreshCw,
   RotateCcw,
   Save,
@@ -41,7 +42,7 @@ import {
   toggleScheduleAction,
   whatsappTickAction,
 } from '@/app/a/[ws]/relatorios/actions'
-import { whatsappConnectAction, whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
+import { whatsappActivateAction, whatsappConnectAction, whatsappStatusAction } from '@/app/a/[ws]/disparos/actions'
 import type { WhatsappSession } from '@/lib/db/disparos'
 import { AD_FORMAT_LABEL, KIND_LABEL } from '@/lib/reports/blocks'
 import { composeReport, headline, int, money, PERIOD_KEYS, PERIOD_LABEL, reportMessage, type PeriodKey, type ReportPayload, type ReportSource, type Show } from '@/lib/reports/format'
@@ -521,6 +522,59 @@ function WhatsappBar(props: {
     if (st === 'qr') setOpen(true)
   }, [st])
 
+  // "Ativar WhatsApp": religa com a sessão salva (sem QR); servidor fora → pede ao computador do WhatsApp e
+  // fica conferindo até voltar. Só abre o QR se o celular tiver desvinculado o aparelho.
+  const [activation, setActivation] = useState<{ text: string; since: number } | null>(null)
+  const [actNow, setActNow] = useState(() => Date.now())
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  useEffect(() => {
+    if (!activation) return
+    const id = window.setInterval(() => setActNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [activation])
+  const activate = async () => {
+    if (activation) return
+    const since = Date.now()
+    setActNow(since)
+    setActivation({ text: 'Religando o WhatsApp com a sessão salva…', since })
+    let r = await whatsappActivateAction(props.ws, true).catch(() => null)
+    try {
+      while (alive.current) {
+        if (r && !r.ok) return props.flash(r.error)
+        if (r && r.ok) {
+          props.onSession(r.session, r.workerOnline)
+          if (r.phase === 'ready') return props.flash('WhatsApp ativado.')
+          if (r.phase === 'qr') {
+            setOpen(true)
+            return props.flash('O celular desvinculou este aparelho: leia o QR code para ativar de novo.')
+          }
+          if (r.phase === 'not_configured') return props.flash('Servidor do WhatsApp não configurado (EVOLUTION_API_URL na Vercel).')
+          setActivation({
+            since,
+            text:
+              r.phase === 'pc'
+                ? 'Servidor do WhatsApp fora do ar — pedido enviado ao computador do WhatsApp, que religa sozinho (1 a 4 min)…'
+                : 'Reiniciando a conexão no servidor do WhatsApp (sem QR)…',
+          })
+        }
+        if (Date.now() - since > 7 * 60_000) {
+          return props.flash('O WhatsApp não voltou em 7 min. Confira se o computador do WhatsApp está ligado e com internet.')
+        }
+        await new Promise((ok) => setTimeout(ok, 8000))
+        if (!alive.current) return
+        r = await whatsappActivateAction(props.ws, false).catch(() => null)
+      }
+    } finally {
+      if (alive.current) setActivation(null)
+    }
+  }
+
   // Um clique: gera o QR real na hora e abre o painel da conexão.
   const connect = () =>
     startConnect(async () => {
@@ -593,7 +647,9 @@ function WhatsappBar(props: {
               {ready ? `${session?.display_name || 'WhatsApp'}${session?.phone ? ` · +${session.phone}` : ''}` : 'WhatsApp não conectado'}
             </p>
             <p className="text-[11px] text-[#8E8A86]">
-              {checking
+              {activation
+                ? `${activation.text} ${Math.max(0, Math.round((actNow - activation.since) / 1000))} s`
+                : checking
                 ? 'Verificando o status real…'
                 : offline
                   ? props.apiError || 'O servidor do WhatsApp não respondeu.'
@@ -610,7 +666,9 @@ function WhatsappBar(props: {
                         : session?.last_error || 'Conecte para listar os grupos e enviar os relatórios'}
             </p>
           </div>
-          {checking ? (
+          {activation && !ready ? (
+            <Pill tone="amber">Ativando</Pill>
+          ) : checking ? (
             <Pill>Verificando</Pill>
           ) : offline ? (
             <Pill tone="red">Sem resposta</Pill>
@@ -638,9 +696,14 @@ function WhatsappBar(props: {
               {open ? <X size={13} /> : <Smartphone size={13} />} {open ? 'Fechar' : 'Ver conexão'}
             </button>
           ) : (
-            <button type="button" className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={connect} disabled={connecting || checking}>
-              {connecting ? <Loader2 size={13} className="animate-spin" /> : <Smartphone size={13} />} Conectar WhatsApp
-            </button>
+            <>
+              <button type="button" className={cn(BTN_PRIMARY, 'bg-[#16A34A] hover:bg-[#15803D]')} onClick={activate} disabled={Boolean(activation) || connecting}>
+                {activation ? <Loader2 size={13} className="animate-spin" /> : <Power size={13} />} {activation ? 'Ativando…' : 'Ativar WhatsApp'}
+              </button>
+              <button type="button" className={BTN_GHOST} onClick={connect} disabled={connecting || checking || Boolean(activation)} title="Só se o celular tiver desvinculado o aparelho">
+                {connecting ? <Loader2 size={13} className="animate-spin" /> : <Smartphone size={13} />} Conectar por QR
+              </button>
+            </>
           )}
         </div>
       </section>
