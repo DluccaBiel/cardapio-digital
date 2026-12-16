@@ -27,7 +27,10 @@ const EB = (n) => `https://customer-local-latam.ebanx.com/pix/checkout?hash=H${n
 const SHIM = (u) => `https://l.facebook.com/l.php?u=${encodeURIComponent(u)}&h=AT0`
 let hideLoads = 0, delayLoads = 0 // o Pix criado só aparece nos pendentes depois de N carregamentos (Meta lenta)
 let pendingVia = 'menu' // 'menu' = só pelo menu "Mais opções" · 'data' = também nos dados da página (como a Meta real)
-const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type="application/json">{"node":{"__isXFBIPaymentSettingsCard":"XFBPaymentSettingsPendingPaymentsCard","transactions":{"nodes":[{"credential":{"display_name":"PIX","instrument_type":"PIX"},"total_amount":{"formatted_amount":"R$${pendingAmount},00"},"altpay_metadata":{"due_date":"2026-12-15","download_link":${JSON.stringify(EB(pendingAmount)).replace(/\//g, '\\/')}}}]}}}</script>` : ''
+let pendingHost = 'ebanx' // 'dlocal' = link do pendente em pay.dlocal.com (voucher com o código num campo, visto em 16/12/2026)
+const DL = (n) => `https://pay.dlocal.com/apm-frontend/voucher/N-${n}?source=gmf`
+const pendLink = (n) => (pendingHost === 'dlocal' ? DL(n) : EB(n))
+const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type="application/json">{"node":{"__isXFBIPaymentSettingsCard":"XFBPaymentSettingsPendingPaymentsCard","transactions":{"nodes":[{"credential":{"display_name":"PIX","instrument_type":"PIX"},"total_amount":{"formatted_amount":"R$${pendingAmount},00"},"altpay_metadata":{"due_date":"2026-12-15","download_link":${JSON.stringify(pendLink(pendingAmount)).replace(/\//g, '\\/')}}}]}}}</script>` : ''
 const pendingHtml = () => pendingData() + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3><div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
 const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div><h3>Fundos disponíveis</h3><div role="button"><span>Mais opções</span></div></div><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div>${pendingHtml()}<h3>Atividade de pagamento</h3><script>
 const more = document.getElementById('more')
@@ -66,6 +69,7 @@ await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
 // Redireciona pela página (o 302 do Playwright não passa pela rota falsa da dLocal em janela aberta pela extensão).
 await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ contentType: 'text/html', body: `<script>location.replace('https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X')</script>` }))
 await ctx.route('https://facebook.dlocal.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>Meta</p><p>Valor a pagar: R$ ${shownAmount}</p><div class="copy-button"><button data-clipboard-text="${pix('D' + shownAmount)}">Copiar código</button></div>` }))
+await ctx.route('https://pay.dlocal.com/**', (r) => { const n = new URL(r.request().url()).pathname.split('N-')[1]; return r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<title>APM Frontend</title><p>R$ ${n},00</p><input type="text" readonly value="${pix('L' + n)}"><button>COPIE CÓDIGO PIX</button>` }) })
 await ctx.route('https://customer-local-latam.ebanx.com/**', (r) => { const n = new URL(r.request().url()).searchParams.get('hash').slice(1); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>EBANX</p><p>Total: R$ ${n}.00</p><p>Código Pix</p><p>${pix('E' + n)}</p>` }) })
 await ctx.route('https://adsmanager.facebook.com/**', async (r) => {
   const u = new URL(r.request().url())
@@ -163,6 +167,12 @@ try {
   await reset(true); hideLoads = 0
   const r12 = await tick(); await waitCap(9, 30000)
   log(captured.length === 9 && created.length === 5 && /nenhum Pix novo/.test(r12), `quando aparece, lê o mesmo Pix (nenhum criado) — ${r12.split('\n').pop()}`)
+
+  // Pix pendente cujo link é pay.dlocal.com (16/12/2026): a extensão roda lá e lê o código do campo, sem criar outro
+  await reset(); mode = 'anchor'; pendingAmount = 110; pendingVia = 'data'; pendingHost = 'dlocal'; delayLoads = 0; hideLoads = 0
+  queue = [{ id: 'g', account_id: D, account_name: 'Conta D', client_name: 'Cliente G', amount: 110 }]
+  const r13 = await tick(); await waitCap(10, 40000)
+  log(captured.length === 10 && captured[9].code === pix('L110') && captured[9].amount === 110 && created.length === 5 && /nenhum Pix novo/.test(r13), `pendente em pay.dlocal.com: lê o código (nenhum criado) — ${r13.split('\n').pop()}`)
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
 } finally {

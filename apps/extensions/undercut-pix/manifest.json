@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Undercut · Abastecimento PIX",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Gera sozinha o Pix de cada pedido que espera no Undercut (pedido da Meta ou pela tela, só PIX, EBANX ou dLocal), confere conta e valor e guarda para o seu OK. Sem botão na página.",
   "permissions": [
     "storage",
@@ -15,7 +15,7 @@
     "https://business.facebook.com/*",
     "https://www.facebook.com/*",
     "https://*.ebanx.com/*",
-    "https://facebook.dlocal.com/*"
+    "https://*.dlocal.com/*"
   ],
   "action": {
     "default_title": "Undercut · Abastecimento PIX",
@@ -73,7 +73,7 @@
     {
       "matches": [
         "https://*.ebanx.com/*",
-        "https://facebook.dlocal.com/*"
+        "https://*.dlocal.com/*"
       ],
       "js": [
         "ebanx.js"

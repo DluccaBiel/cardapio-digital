@@ -1,4 +1,4 @@
-// Abastecimento PIX — coleta 100% automática (v0.14.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.15.0): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
@@ -79,7 +79,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       let u
       try { u = new URL(msg.url) } catch { return { ok: false, message: 'Endereço inválido.' } }
       const third = u.hostname === 'www.facebook.com' && u.pathname.startsWith('/billing_interfaces/third_party_initialization/')
-      const pay = /(^|\.)ebanx\.com$/.test(u.hostname) || u.hostname === 'facebook.dlocal.com'
+      const pay = /(^|\.)ebanx\.com$/.test(u.hostname) || /(^|\.)dlocal\.com$/.test(u.hostname)
       if (u.protocol !== 'https:' || !(third || pay)) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
       const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
       const tab = win.tabs[0]
@@ -150,6 +150,7 @@ const viaScreen = (routes, id) => typeof routes[String(id)] === 'number' && Date
 self.ucAutoTick = async function () {
   const { key, auto = true, autoLock = 0, retryAt = {}, routes = {} } = await chrome.storage.local.get(['key', 'auto', 'autoLock', 'retryAt', 'routes'])
   if (!key) return 'sem login'
+  await stalePending(key)
   if (Date.now() - autoLock < 4 * 60_000) return 'já rodando'
   const { pending = {} } = await chrome.storage.local.get('pending')
   if (!Object.values(pending).some((p) => Date.now() - p.at < 5 * 60_000)) await awake(false)
@@ -219,6 +220,29 @@ self.ucAutoTick = async function () {
   }
 }
 
+/**
+ * Tela do Pix (EBANX/dLocal) aberta pela extensão que não respondeu em 4 min (ex.: endereço novo da dLocal em que a
+ * extensão não rodava, 16/12/2026): fecha a janela e avisa o Undercut, em vez de ficar parada sem aviso.
+ * O pedido fica marcado como "pode ter gerado": as próximas tentativas só procuram o Pix pendente, nunca criam outro.
+ */
+async function stalePending(key) {
+  const old = await edit('pending', (p) => {
+    const out = []
+    for (const [tab, x] of Object.entries(p)) if (Date.now() - x.at > 4 * 60_000) { out.push({ ...x, tab: Number(tab) }); delete p[tab] }
+    return out
+  })
+  if (!old.length) return
+  const { maybe = {}, retryAt = {} } = await chrome.storage.local.get(['maybe', 'retryAt'])
+  for (const x of old) {
+    if (x.win) await chrome.windows.remove(x.win).catch(() => undefined)
+    else if (x.close && x.tab) await chrome.tabs.remove(x.tab).catch(() => undefined)
+    if (x.id) { maybe[x.id] = maybe[x.id] || Date.now(); retryAt[x.id] = Date.now() + 3 * 60_000 }
+  }
+  await chrome.storage.local.set({ maybe, retryAt })
+  const items = old.filter((x) => x.id).map((x) => ({ id: x.id, message: 'a tela do Pix (EBANX/dLocal) não respondeu em 4 min. Pode ter gerado um Pix: tento ler o pendente de novo em 3 min, sem criar outro.' }))
+  if (key && items.length) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items }) }).catch(() => undefined)
+}
+
 /** Conta ao Undercut o que aconteceu com cada pedido (aparece na tela, inclusive no celular). Nunca manda código Pix. */
 async function reportLines(key, todo, lines) {
   const items = todo
@@ -241,7 +265,7 @@ async function awake(on) {
   const has = (await chrome.scripting.getRegisteredContentScripts({ ids: [AWAKE] }).catch(() => [])).length > 0
   if (on && !has) {
     await chrome.scripting
-      .registerContentScripts([{ id: AWAKE, js: ['awake.js'], matches: ['https://adsmanager.facebook.com/*', 'https://business.facebook.com/*', 'https://www.facebook.com/*', 'https://*.ebanx.com/*', 'https://facebook.dlocal.com/*'], runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }])
+      .registerContentScripts([{ id: AWAKE, js: ['awake.js'], matches: ['https://adsmanager.facebook.com/*', 'https://business.facebook.com/*', 'https://www.facebook.com/*', 'https://*.ebanx.com/*', 'https://*.dlocal.com/*'], runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false }])
       .catch(() => undefined)
   }
   if (!on && has) await chrome.scripting.unregisterContentScripts({ ids: [AWAKE] }).catch(() => undefined)

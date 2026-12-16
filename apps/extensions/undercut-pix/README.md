@@ -25,7 +25,7 @@ Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-au
 
 ## Contas da segunda tela — dLocal (v0.7.0)
 Algumas contas (ex.: Império, Pingo Churrascaria) não aceitam o pedido direto (EBANX): a Meta responde "Forma de pagamento não disponível" e nada é criado. Nesses casos a coleta automática segue a TELA, numa aba só daquela conta (`screen.js`):
-Adicionar saldo → Outra → valor → confere que SÓ o PIX está marcado e que o "Valor total" é o pedido → Avançar → a janela que a Meta abriria (`www.facebook.com/billing_interfaces/third_party_initialization/`, às vezes direto, às vezes por "Abrir PIX") vira uma aba da extensão → `facebook.dlocal.com` → o código vem do botão "Copiar código" (`data-clipboard-text`), confere CRC e "Valor a pagar" e guarda para o seu OK. Nunca clica em cartão/boleto/outro meio nem em pagar. O Undercut aceita recebedor Facebook, EBANX ou DLOCAL.
+Adicionar saldo → Outra → valor → confere que SÓ o PIX está marcado e que o "Valor total" é o pedido → Avançar → a janela que a Meta abriria (`www.facebook.com/billing_interfaces/third_party_initialization/`, às vezes direto, às vezes por "Abrir PIX") vira uma aba da extensão → `facebook.dlocal.com` (Pix pendente: `pay.dlocal.com`, código num campo da página — v0.15.0) → o código vem do botão "Copiar código" (`data-clipboard-text`), confere CRC e "Valor a pagar" e guarda para o seu OK. Nunca clica em cartão/boleto/outro meio nem em pagar. O Undercut aceita recebedor Facebook, EBANX ou DLOCAL.
 Teste: `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 node scripts/test-pix-screen.mjs` (7).
 
 ## Começa sozinha pelo Undercut (v0.8.0)
@@ -72,3 +72,10 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 - Janela que a Meta abre direto na EBANX/dLocal também é seguida (antes era engolida).
 - Conta sem a linha "Valor total" (algumas dLocal): confere pelo valor do campo.
 - Rota "pela tela" vale 1 dia; depois tenta o pedido direto de novo.
+
+
+## v0.15.0 (16/12/2026)
+
+- O link do Pix pendente da dLocal passou a ser `pay.dlocal.com` (antes só `facebook.dlocal.com`): a extensão não rodava lá e o pedido ficava parado em "lendo o código dele". Agora vale qualquer `*.dlocal.com`.
+- Tela do Pix (EBANX/dLocal) espera o código até 3 min (janela minimizada carrega devagar).
+- Tela do Pix que não responde em 4 min: a extensão fecha a janela, avisa o Undercut e, em 3 min, procura o Pix pendente de novo (nunca cria outro).

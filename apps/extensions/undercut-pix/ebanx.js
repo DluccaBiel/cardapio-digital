@@ -20,7 +20,7 @@
   const crcOk = (c) => { const m = /6304([0-9A-F]{4})$/i.exec(c); if (!m) return false; let x = 0xffff; for (const ch of c.slice(0, -4)) { x ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) x = x & 0x8000 ? ((x << 1) ^ 0x1021) & 0xffff : (x << 1) & 0xffff } return x.toString(16).toUpperCase().padStart(4, '0') === m[1].toUpperCase() }
   // "R$ 1.500,00", "R$ 150.00" (EBANX) e "1,500.00": o separador seguido de 2 dígitos no fim é o dos centavos.
   const money = (s) => { const t = String(s).replace(/[^\d.,]/g, ''); const m = /[.,](\d{2})$/.exec(t); return Number((m ? t.slice(0, -3) : t).replace(/[.,]/g, '') + (m ? `.${m[1]}` : '')) }
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 180; i++) { // até 3 min: em janela minimizada a EBANX/dLocal carrega devagar
     const codes = new Set()
     document.querySelectorAll('input,textarea').forEach((e) => shown(e) && (e.value.replace(/[\r\n\t]/g, '').trim().match(RE) || []).forEach((c) => codes.add(c)))
     // dLocal: o código só existe no botão "Copiar código" (data-clipboard-text).

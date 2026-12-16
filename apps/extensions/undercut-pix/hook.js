@@ -22,7 +22,7 @@
   // Nada é guardado aqui: o endereço vai direto para a extensão, que confere o domínio antes de abrir.
   let popupMode = false
   const THIRD = /^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
-  const PAYPAGE = /^https:\/\/([a-z0-9-]+\.)*ebanx\.com\/|^https:\/\/facebook\.dlocal\.com\//
+  const PAYPAGE = /^https:\/\/([a-z0-9-]+\.)*ebanx\.com\/|^https:\/\/([a-z0-9-]+\.)*dlocal\.com\//
   // A Meta embrulha links externos em l.facebook.com/l.php?u=…: desembrulha antes de conferir o domínio.
   const unwrap = (h) => { try { const u = new URL(String(h), location.href); return /^lm?\.facebook\.com$/.test(u.hostname) && u.pathname === '/l.php' && u.searchParams.get('u') ? new URL(u.searchParams.get('u')).href : u.href } catch { return '' } }
   const realOpen = window.open
