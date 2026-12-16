@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabaseAdmin'
 import { leadsTick } from '@/lib/leads/queue'
 import { retryUndelivered } from '@/lib/leads/ad-leads-send'
 import { whatsappTick } from '@/lib/whatsapp/dispatch'
+import { pendingActivation } from '@/lib/whatsapp/activate'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -19,6 +20,8 @@ async function handle(req: Request) {
   if (!authorized(req)) return new Response('unauthorized', { status: 401 })
   const deadline = Date.now() + BUDGET_MS
   const db = createAdminClient()
+  // Botão "Ativar WhatsApp": o vigia do PC lê este campo e religa Docker/Evolution/túnel (só data/hora, nada sensível).
+  const activateRequestedAt = await pendingActivation(db).catch(() => null)
 
   // Workspaces com WhatsApp em uso ou com agendamento ativo.
   const [{ data: sessions }, { data: schedules }] = await Promise.all([
@@ -56,7 +59,7 @@ async function handle(req: Request) {
       console.error('[cron/leads] falha no workspace', String(ws).slice(0, 8), e instanceof Error ? e.message : 'erro')
     }
   }
-  return Response.json({ ok: true, workspaces: ids.length, results, leads, adLeads })
+  return Response.json({ ok: true, activateRequestedAt, workspaces: ids.length, results, leads, adLeads })
 }
 
 export const GET = handle
