@@ -55,8 +55,8 @@
     }
     return null
   }
-  const openPay = async (url, line) => {
-    const r = await chrome.runtime.sendMessage({ type: 'openThird', url, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name }).catch(() => null)
+  const openPay = async (url, line, reuse = false) => {
+    const r = await chrome.runtime.sendMessage({ type: 'openThird', url, reuse, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name }).catch(() => null)
     return done(r?.ok ? line : (r?.message || 'não consegui abrir a tela do Pix.'))
   }
   // Pix JÁ criado nesta conta com o mesmo valor ("Fundos pré-pagos pendentes" → "PIX: R$ 150,00" → "Mais opções" → "Exibir"):
@@ -73,6 +73,8 @@
       let row = label
       for (let i = 0; i < 12 && row && !byText(row, /^Mais opções$/i).length; i++) row = row.parentElement
       const more = row ? byText(row, /^Mais opções$/i) : []
+      // "Data de vencimento indisponível" = Pix morto (a tela da dLocal não mostra código): não serve.
+      if (row && /vencimento indispon|expirou|expirado/i.test(row.innerText)) return null
       return more.length === 1 && byText(row, /^PIX:\s*R\$/i).length === 1 ? more[0] : null
     }
     const menuOpen = () => [...document.querySelectorAll('[role=menu]')].some(shown)
@@ -105,7 +107,7 @@
   await until(() => pendingFromData() || labelSeen() || /Fundos pré-pagos pendentes/i.test(document.body.innerText), job.advanced ? 25_000 : 12_000)
   await wait(1000)
   const old = pendingFromData() || await pendingLink()
-  if (old) return openPay(old, `a Meta já tinha um Pix pendente de ${brl(job.amount)} nesta conta: lendo o código dele (nenhum Pix novo criado)…`)
+  if (old) return openPay(old, `a Meta já tinha um Pix pendente de ${brl(job.amount)} nesta conta: lendo o código dele (nenhum Pix novo criado)…`, !job.advanced && !job.lookOnly)
   // Página recarregada depois de um "Avançar" sem resposta: NUNCA gera outro. A Meta pode levar alguns minutos para pôr
   // o Pix criado em "Fundos pré-pagos pendentes": recarrega e procura de novo até 4 vezes (≈ 3 min) antes de desistir.
   if (job.advanced || job.lookOnly) {

@@ -84,3 +84,9 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 
 - Pix pendente cujo código JÁ foi enviado num abastecimento anterior (o cliente ainda não pagou aquele, então a Meta continua mostrando): o Undercut recusa repetir o código. Antes a extensão insistia nele a cada 15 min; agora marca esse link (7 dias), avisa na tela e, em 30 s, lê outro pendente do mesmo valor ou gera um Pix novo.
 - O aviso da tela do Pix não é mais apagado pelo "lendo o código dele…" da mesma rodada.
+
+## v0.17.0 (16/12/2026)
+
+- Pix pendente com "Data de vencimento indisponível" (morto: a tela da dLocal não mostra código) é ignorado.
+- Pix pendente ANTIGO que não abriu o código em 4 min (ou falhou na tela) é descartado e, em 30 s, a extensão lê outro ou gera um Pix novo — não fica mais 3 h "só procurando" (isso vale só para Pix que a própria extensão acabou de criar).
+- Ao atualizar, limpa as marcas "pode ter gerado" que a v0.15/0.16 punha por engano nesses casos.
