@@ -38,6 +38,9 @@
   const payLinks = () => [...document.querySelectorAll('a[href]')].filter(shown).map((a) => unwrap(a.href)).filter((h) => PAY.test(h))
   // Pix pendente nos DADOS da página (cartão "Fundos pré-pagos pendentes": instrument_type PIX + valor + download_link).
   // Lido sem clicar em nada. A tela da EBANX/dLocal confere o valor de novo antes de guardar.
+  // Pendentes cujo código já foi usado num abastecimento anterior (o cliente não pagou aquele): não servem.
+  const usedSet = new Set(job.used || [])
+  const isUsed = (h) => { try { const x = new URL(h); return usedSet.has(x.hostname + x.pathname) } catch { return false } }
   const pendingFromData = () => {
     const str = (x) => { try { return JSON.parse(`"${x}"`) } catch { return '' } }
     for (const sc of document.scripts) {
@@ -47,7 +50,7 @@
       const re = /"instrument_type":"PIX"[\s\S]{0,4000}?"formatted_amount":"([^"]{1,40})"[\s\S]{0,600}?"download_link":"([^"]{10,600})"/g
       for (let m = re.exec(card); m; m = re.exec(card)) {
         const link = unwrap(str(m[2]))
-        if (PAY.test(link) && Math.abs(money(str(m[1])) - job.amount) < 0.005) return link
+        if (PAY.test(link) && !isUsed(link) && Math.abs(money(str(m[1])) - job.amount) < 0.005) return link
       }
     }
     return null
@@ -81,10 +84,11 @@
         const more = rows()[n] && moreOf(rows()[n])
         if (!more) break
         if (!menuOpen()) press(more) // o menu da Meta só abre com o "apertar" completo do mouse (um click() sozinho não abre)
-        href = await until(() => payLinks().find((h) => !before.has(h)) || payLinks()[0], 4000)
+        href = await until(() => payLinks().find((h) => !before.has(h)) || payLinks().find((h) => !isUsed(h)) || payLinks()[0], 4000)
       }
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }))
-      if (href) return href
+      if (href && !isUsed(href)) return href
+      if (href) await wait(800) // este já foi usado: fecha o menu e tenta a próxima linha do mesmo valor
     }
     return null
   }

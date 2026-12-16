@@ -79,3 +79,8 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 - O link do Pix pendente da dLocal passou a ser `pay.dlocal.com` (antes só `facebook.dlocal.com`): a extensão não rodava lá e o pedido ficava parado em "lendo o código dele". Agora vale qualquer `*.dlocal.com`.
 - Tela do Pix (EBANX/dLocal) espera o código até 3 min (janela minimizada carrega devagar).
 - Tela do Pix que não responde em 4 min: a extensão fecha a janela, avisa o Undercut e, em 3 min, procura o Pix pendente de novo (nunca cria outro).
+
+## v0.16.0 (16/12/2026)
+
+- Pix pendente cujo código JÁ foi enviado num abastecimento anterior (o cliente ainda não pagou aquele, então a Meta continua mostrando): o Undercut recusa repetir o código. Antes a extensão insistia nele a cada 15 min; agora marca esse link (7 dias), avisa na tela e, em 30 s, lê outro pendente do mesmo valor ou gera um Pix novo.
+- O aviso da tela do Pix não é mais apagado pelo "lendo o código dele…" da mesma rodada.
