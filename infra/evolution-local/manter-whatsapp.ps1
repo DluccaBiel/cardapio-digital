@@ -31,7 +31,8 @@ $compose = Join-Path $here 'docker-compose.yml'
 
 function Write-Log($t) {
   $line = '[{0:dd/MM HH:mm:ss}] {1}' -f (Get-Date), $t
-  Add-Content -Path $vlog -Value $line -Encoding utf8
+  # Arquivo aberto por outro programa: tenta de novo por alguns segundos e nunca derruba o vigia.
+  for ($k = 0; $k -lt 5; $k++) { try { Add-Content -Path $vlog -Value $line -Encoding utf8 -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 700 } }
   if ((Get-Item $vlog -ErrorAction SilentlyContinue).Length -gt 1MB) { Get-Content $vlog -Tail 2000 | Set-Content $vlog -Encoding utf8 }
 }
 
@@ -55,7 +56,7 @@ if (-not $owned) {
   try { $owned = $mutex.WaitOne(20000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
   if (-not $owned) { Write-Log 'Não consegui assumir o lugar do vigia anterior.'; exit 1 }
 }
-function Set-Beat { try { Set-Content -Path $beat -Value ((Get-Date).ToString('o')) -Encoding ascii } catch { } }
+function Set-Beat([string]$step = '') { try { Set-Content -Path $beat -Value ('{0} {1}' -f (Get-Date).ToString('o'), $step) -Encoding utf8 } catch { } }
 Set-Beat
 
 # HTTP com prazo rígido: Invoke-WebRequest do PowerShell 5 pode ficar preso para sempre (travou em 15/12/2026,
@@ -97,7 +98,7 @@ $tick = $vars['CRON_TICK_SECRET']
 $zz = Join-Path $root 'infra/fichas-leads/zz_token.js'
 if (Test-Path $zz) { $m = [regex]::Match((Get-Content $zz -Raw), "UNDERCUT_TICK_ = '([0-9a-f]{64})'"); if ($m.Success) { $tick = $m.Groups[1].Value } }
 
-function Test-Docker { return ((Invoke-Timed 'docker' "info --format {{.ServerVersion}}" 30).code -eq 0) }
+function Test-Docker { return ((Invoke-Timed 'docker' "info --format {{.ServerVersion}}" 90).code -eq 0) }
 function Start-DockerDesktop {
   if (Test-Docker) { return $true }
   # O instalador novo do Docker Desktop vai para a pasta do usuário; o antigo, para Program Files.
@@ -111,7 +112,7 @@ function Start-DockerDesktop {
   Write-Log 'Docker não ficou pronto em 5 min.'
   return $false
 }
-function Test-Evolution { $r = Invoke-Http 'GET' 'http://127.0.0.1:18080/' 8 $null; return ($r -and $r.code -ge 200 -and $r.code -lt 500) }
+function Test-Evolution { $r = Invoke-Http 'GET' 'http://127.0.0.1:18080/' 25 $null; return ($r -and $r.code -ge 200 -and $r.code -lt 500) }
 function Start-Evolution {
   if (Test-Evolution) { return $true }
   Write-Log 'Evolution parada: subindo (a sessão do número continua salva).'
@@ -144,26 +145,41 @@ function Get-TunnelUrl {
   $m = Select-String -Path $tlog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
   if ($m) { return $m.Matches[0].Value } else { return $null }
 }
+# Testa o túnel resolvendo o nome no DNS da Cloudflare (1.1.1.1): o Windows guarda por minutos o "não existe"
+# de um endereço recém-criado e o teste local falhava mesmo com o túnel no ar.
 function Test-Tunnel($u) {
   if (-not $u -or -not (Get-Process cloudflared -ErrorAction SilentlyContinue)) { return $false }
-  $r = Invoke-Http 'GET' "$u/" 12 $null
-  return ($r -and $r.code -ge 200 -and $r.code -lt 500)
+  $h = ([Uri]$u).Host
+  $ip = $null
+  try { $ip = (Resolve-DnsName -Name $h -Server 1.1.1.1 -DnsOnly -Type A -QuickTimeout -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress } catch { }
+  $resolve = if ($ip) { "--resolve ${h}:443:$ip " } else { '' }
+  $r = Invoke-Timed 'curl.exe' "-s -o NUL -w %{http_code} --max-time 25 $resolve$u/" 30
+  $code = 0
+  [void][int]::TryParse(([string]$r.out).Trim(), [ref]$code)
+  return ($code -ge 200 -and $code -lt 500)
 }
 function Start-Tunnel {
   Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 1
   if (Test-Path $tlog) { Remove-Item $tlog -Force -ErrorAction SilentlyContinue }
-  Start-Process -FilePath 'cloudflared' -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:18080', '--logfile', $tlog) -WindowStyle Hidden | Out-Null
-  for ($i = 0; $i -lt 45; $i++) {
-    Start-Sleep -Seconds 2
-    Set-Beat
+  # HTTP/2 em vez de QUIC: nesta rede as conexões QUIC do túnel caíam ("no recent network activity", 15–16/12/2026).
+  # conhost --headless: sem janela/aba e em console próprio (o túnel continua no ar se o vigia for trocado).
+  $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
+  if (-not $cf) { Write-Log 'cloudflared não encontrado.'; return $null }
+  Start-Process -FilePath 'conhost.exe' -ArgumentList "--headless `"$cf`" tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:18080 --logfile `"$tlog`"" -WindowStyle Hidden | Out-Null
+  # Prazo total de ~3 min (antes podia passar de 2 h testando um túnel que não respondia).
+  $limit = (Get-Date).AddMinutes(3)
+  while ((Get-Date) -lt $limit) {
+    Start-Sleep -Seconds 3
+    Set-Beat 'abrindo túnel'
     $u = Get-TunnelUrl
-    if ($u) { for ($j = 0; $j -lt 15; $j++) { if (Test-Tunnel $u) { Write-Log "Túnel novo no ar: $u"; return $u }; Start-Sleep -Seconds 2 } }
+    if ($u -and (Test-Tunnel $u)) { Write-Log "Túnel novo no ar: $u"; return $u }
   }
-  Write-Log 'O túnel não abriu (veja tunel.log).'
+  Write-Log 'O túnel não abriu em 3 min (veja tunel.log); tento de novo na próxima volta.'
   return $null
 }
 function Publish-Url($u) {
+  Set-Beat 'gravando na Vercel'
   Write-Log 'Gravando o endereço novo na Vercel e fazendo o redeploy de produção…'
   npx vercel env rm EVOLUTION_API_URL production --yes *> $null
   $u | npx vercel env add EVOLUTION_API_URL production *> $null
@@ -177,11 +193,18 @@ function Publish-Url($u) {
 # Botão "Ativar WhatsApp" no Undercut: religa o que estiver fora, na hora.
 function Invoke-Activation {
   Write-Log 'Pedido "Ativar WhatsApp" do Undercut: conferindo tudo agora.'
-  if (-not ((Start-DockerDesktop) -and (Start-Evolution))) { Write-Log 'Ativação: Docker/Evolution não subiram.'; return }
+  if (-not ((Test-Evolution) -or ((Start-DockerDesktop) -and (Start-Evolution)))) { Write-Log 'Ativação: Docker/Evolution não subiram.'; return }
   $u = Get-TunnelUrl
   $last = if (Test-Path $pushed) { (Get-Content $pushed -Raw).Trim() } else { '' }
-  if (-not (Test-Tunnel $u)) {
+  # Duas falhas seguidas antes de trocar: trocar o túnel muda o endereço e obriga outro redeploy.
+  $alive = (Test-Tunnel $u) -or ((Start-Sleep -Seconds 8) -or (Test-Tunnel $u))
+  if (-not $alive -and ((Get-Date) - $script:lastTunnel).TotalMinutes -lt 5) {
+    Write-Log 'Ativação: túnel sem resposta, mas um novo foi aberto há menos de 5 min; esperando ele ativar.'
+    return
+  }
+  if (-not $alive) {
     Write-Log 'Ativação: túnel sem resposta, abrindo outro.'
+    $script:lastTunnel = Get-Date
     $u = Start-Tunnel
     if ($u -and $u -ne $last) { Publish-Url $u }
   } elseif ($u -ne $last) {
@@ -196,6 +219,7 @@ function Invoke-Activation {
 }
 function Invoke-Tick {
   if (-not $tick) { return $null }
+  Set-Beat 'relógio'
   $r = Invoke-Http 'POST' 'https://undercuthub.vercel.app/api/cron/whatsapp' 80 $tick
   if (-not $r -or $r.code -ne 200) { return $null }
   $m = [regex]::Match($r.body, '"activateRequestedAt"\s*:\s*"([^"]+)"')
@@ -205,18 +229,25 @@ $script:handled = if (Test-Path $activationFile) { (Get-Content $activationFile 
 
 Write-Log 'Vigia ligado.'
 $fails = 0
+# Túnel já aberto (vigia trocado): conta a partir de quando ele nasceu.
+$cfp = Get-Process cloudflared -ErrorAction SilentlyContinue | Sort-Object StartTime -Descending | Select-Object -First 1
+$script:lastTunnel = if ($cfp) { $cfp.StartTime } else { [DateTime]::MinValue }
 $lastTick = [DateTime]::MinValue
 $lastBeat = Get-Date
 while ($true) {
-  Set-Beat
+  Set-Beat 'volta'
   try {
-    if ((Start-DockerDesktop) -and (Start-Evolution)) {
+    # Evolution respondendo = Docker ligado (o "docker info" leva até 30 s aqui e às vezes falha à toa).
+    if ((Test-Evolution) -or ((Start-DockerDesktop) -and (Start-Evolution))) {
+      Set-Beat 'túnel'
       Repair-EvolutionSession
       $u = Get-TunnelUrl
       if (Test-Tunnel $u) { $fails = 0 } else { $fails++ }
       # 2 voltas seguidas sem resposta (ou túnel inexistente) = abre outro.
-      if (-not $u -or -not (Get-Process cloudflared -ErrorAction SilentlyContinue) -or $fails -ge 2) {
+      # Túnel novo só a cada 5 min no máximo: pedir vários seguidos faz a Cloudflare não ativar os endereços.
+      if ((-not $u -or -not (Get-Process cloudflared -ErrorAction SilentlyContinue) -or $fails -ge 2) -and ((Get-Date) - $script:lastTunnel).TotalMinutes -ge 5) {
         Write-Log 'Túnel fora do ar: abrindo outro.'
+        $script:lastTunnel = Get-Date
         $u = Start-Tunnel
         $fails = 0
       }
