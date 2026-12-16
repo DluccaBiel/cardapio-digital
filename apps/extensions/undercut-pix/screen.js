@@ -29,9 +29,10 @@
   const accountOfUrl = () => { const q = new URL(location.href).searchParams; for (const k of ['asset_id', 'act', 'payment_account_id']) { const v = (q.get(k) || '').replace('act_', ''); if (/^\d{5,25}$/.test(v)) return v } return null }
 
   if (accountOfUrl() !== String(job.account_id)) return done('a página aberta não é da conta pedida. Nada foi gerado.')
-  // Link da tela do Pix (EBANX/dLocal ou a página de terceiros da Meta). Desde 14/12/2026 a Meta abre a EBANX por um
+  // Link da tela do Pix (EBANX/dLocal ou a página de terceiros da Meta). A dLocal usa facebook.dlocal.com e, no Pix
+  // pendente, pay.dlocal.com (visto em 16/12/2026): vale qualquer *.dlocal.com. Desde 14/12/2026 a Meta abre a EBANX por um
   // link comum (<a target=_blank>), não por window.open: a extensão lê o endereço do link, sem clicar nele.
-  const PAY = /^https:\/\/(([a-z0-9-]+\.)*ebanx\.com|facebook\.dlocal\.com)\/|^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
+  const PAY = /^https:\/\/(([a-z0-9-]+\.)*ebanx\.com|([a-z0-9-]+\.)*dlocal\.com)\/|^https:\/\/www\.facebook\.com\/billing_interfaces\/third_party_initialization\//
   // A Meta embrulha os links externos em l.facebook.com/l.php?u=…: desembrulha antes de conferir o domínio.
   const unwrap = (h) => { try { const u = new URL(h, location.href); return /^lm?\.facebook\.com$/.test(u.hostname) && u.pathname === '/l.php' && u.searchParams.get('u') ? u.searchParams.get('u') : u.href } catch { return '' } }
   const payLinks = () => [...document.querySelectorAll('a[href]')].filter(shown).map((a) => unwrap(a.href)).filter((h) => PAY.test(h))
