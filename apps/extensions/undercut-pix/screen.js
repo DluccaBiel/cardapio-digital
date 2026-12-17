@@ -1,5 +1,6 @@
 // Gera o Pix PELA TELA da Meta, numa aba que a própria extensão abriu para UM pedido (conta + valor).
 // Usado quando o pedido direto é recusado (contas com a segunda tela "Abrir PIX", ex.: dLocal).
+// v0.18.0: sempre cria um Pix NOVO (nunca lê pendentes antigos) e lê o código na tela, na 2ª tela/aba ou na resposta da Meta.
 // Só clica em: "Adicionar saldo", "Outra", "PIX", "Avançar" e "Abrir PIX". Nunca escolhe cartão, boleto ou outro meio,
 // nunca paga. Confere conta (endereço), meio (PIX marcado) e valor total antes de avançar. Na dúvida, para.
 ;(async () => {
@@ -26,6 +27,20 @@
   }
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(400) } return null }
   const done = async (line) => { await chrome.runtime.sendMessage({ type: 'screenDone', line: `${job.client_name}: ${line}` }).catch(() => undefined); return line }
+  const PIXRE = /00020\d[\s\S]{40,560}?6304[0-9A-Fa-f]{4}/g
+  const crcOk = (c) => { const m = /6304([0-9A-F]{4})$/i.exec(c); if (!m) return false; let x = 0xffff; for (const ch of c.slice(0, -4)) { x ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) x = x & 0x8000 ? ((x << 1) ^ 0x1021) & 0xffff : (x << 1) & 0xffff } return x.toString(16).toUpperCase().padStart(4, '0') === m[1].toUpperCase() }
+  // Valor dentro do código Pix (campo 54), quando houver.
+  const emvAmount = (c) => { for (let i = 0; i + 4 <= c.length;) { const id = c.slice(i, i + 2), n = Number(c.slice(i + 2, i + 4)); if (!(n >= 0)) return null; if (id === '54') { const v = Number(c.slice(i + 4, i + 4 + n)); return v > 0 ? v : null } i += 4 + n } return null }
+  // Códigos Pix visíveis nesta página (campo de texto, botão "Copiar código" ou texto): o código pode aparecer direto na janela da Meta.
+  const screenCodes = () => {
+    const out = new Set()
+    const add = (t) => (String(t || '').replace(/[\r\n\t]/g, '').match(PIXRE) || []).forEach((c) => crcOk(c) && out.add(c))
+    document.querySelectorAll('input,textarea').forEach((e) => shown(e) && add(e.value))
+    document.querySelectorAll('[data-clipboard-text]').forEach((e) => add(e.getAttribute('data-clipboard-text')))
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    while (w.nextNode()) if (w.currentNode.nodeValue.includes('00020') && shown(w.currentNode.parentElement)) add(w.currentNode.parentElement.textContent)
+    return [...out]
+  }
   const accountOfUrl = () => { const q = new URL(location.href).searchParams; for (const k of ['asset_id', 'act', 'payment_account_id']) { const v = (q.get(k) || '').replace('act_', ''); if (/^\d{5,25}$/.test(v)) return v } return null }
 
   if (accountOfUrl() !== String(job.account_id)) return done('a página aberta não é da conta pedida. Nada foi gerado.')
@@ -36,94 +51,15 @@
   // A Meta embrulha os links externos em l.facebook.com/l.php?u=…: desembrulha antes de conferir o domínio.
   const unwrap = (h) => { try { const u = new URL(h, location.href); return /^lm?\.facebook\.com$/.test(u.hostname) && u.pathname === '/l.php' && u.searchParams.get('u') ? u.searchParams.get('u') : u.href } catch { return '' } }
   const payLinks = () => [...document.querySelectorAll('a[href]')].filter(shown).map((a) => unwrap(a.href)).filter((h) => PAY.test(h))
-  // Pix pendente nos DADOS da página (cartão "Fundos pré-pagos pendentes": instrument_type PIX + valor + download_link).
-  // Lido sem clicar em nada. A tela da EBANX/dLocal confere o valor de novo antes de guardar.
-  // Pendentes cujo código já foi usado num abastecimento anterior (o cliente não pagou aquele): não servem.
-  const usedSet = new Set(job.used || [])
-  const isUsed = (h) => { try { const x = new URL(h); return usedSet.has(x.hostname + x.pathname) } catch { return false } }
-  const pendingFromData = () => {
-    const str = (x) => { try { return JSON.parse(`"${x}"`) } catch { return '' } }
-    for (const sc of document.scripts) {
-      const t = sc.textContent || ''
-      if (!t.includes('PendingPaymentsCard') || !t.includes('download_link')) continue
-      const card = t.slice(t.indexOf('PendingPaymentsCard'))
-      const re = /"instrument_type":"PIX"[\s\S]{0,4000}?"formatted_amount":"([^"]{1,40})"[\s\S]{0,600}?"download_link":"([^"]{10,600})"/g
-      for (let m = re.exec(card); m; m = re.exec(card)) {
-        const link = unwrap(str(m[2]))
-        if (PAY.test(link) && !isUsed(link) && Math.abs(money(str(m[1])) - job.amount) < 0.005) return link
-      }
-    }
-    return null
-  }
-  const openPay = async (url, line, reuse = false) => {
-    const r = await chrome.runtime.sendMessage({ type: 'openThird', url, reuse, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name }).catch(() => null)
-    return done(r?.ok ? line : (r?.message || 'não consegui abrir a tela do Pix.'))
-  }
-  // Pix JÁ criado nesta conta com o mesmo valor ("Fundos pré-pagos pendentes" → "PIX: R$ 150,00" → "Mais opções" → "Exibir"):
-  // lê esse em vez de criar outro. Só abre o menu "Mais opções" da linha (não clica em mais nada).
-  const press = (e) => {
-    const b = e.closest('[role=button],button') || e
-    const r = b.getBoundingClientRect()
-    const o = { bubbles: true, cancelable: true, composed: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }
-    for (const [C, t] of [[PointerEvent, 'pointerover'], [PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) b.dispatchEvent(new C(t, o))
-  }
-  const pendingLink = async () => {
-    const rows = () => byText(document, /^PIX:\s*R\$\s?[\d.,]+$/i).filter((e) => Math.abs(money(ownText(e)) - job.amount) < 0.005)
-    const moreOf = (label) => {
-      let row = label
-      for (let i = 0; i < 12 && row && !byText(row, /^Mais opções$/i).length; i++) row = row.parentElement
-      const more = row ? byText(row, /^Mais opções$/i) : []
-      // "Data de vencimento indisponível" = Pix morto (a tela da dLocal não mostra código): não serve.
-      if (row && /vencimento indispon|expirou|expirado/i.test(row.innerText)) return null
-      return more.length === 1 && byText(row, /^PIX:\s*R\$/i).length === 1 ? more[0] : null
-    }
-    const menuOpen = () => [...document.querySelectorAll('[role=menu]')].some(shown)
-    for (let n = 0; n < rows().length; n++) {
-      const before = new Set(payLinks())
-      let href = null
-      // A página pode ainda não responder ao clique logo que carrega: tenta abrir o menu até 4 vezes.
-      for (let k = 0; k < 4 && !href; k++) {
-        const more = rows()[n] && moreOf(rows()[n])
-        if (!more) break
-        if (!menuOpen()) press(more) // o menu da Meta só abre com o "apertar" completo do mouse (um click() sozinho não abre)
-        href = await until(() => payLinks().find((h) => !before.has(h)) || payLinks().find((h) => !isUsed(h)) || payLinks()[0], 4000)
-      }
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }))
-      if (href && !isUsed(href)) return href
-      if (href) await wait(800) // este já foi usado: fecha o menu e tenta a próxima linha do mesmo valor
-    }
-    return null
-  }
-
   // 1) Adicionar saldo
   // Sem permissão de pagamento a Meta não mostra "Adicionar saldo": avisa na hora, sem esperar.
   const NO_PERM = /Permissões necessárias|peça ajuda a um admin da conta/i
   const add = await until(() => byText(document, /^Adicionar saldo$/i)[0] || (NO_PERM.test(document.body.innerText) ? 'perm' : null), 40_000)
   if (add === 'perm') return done('seu Facebook não tem permissão de PAGAMENTO nesta conta (a Meta mostra "Permissões necessárias"). Peça ao admin da conta para liberar "Gerenciar pagamentos"/controle total para você. Nada foi gerado.')
   if (!add) return done('não achei "Adicionar saldo" (login do Facebook?). Nada foi gerado.')
-  // A lista de pendentes ("PIX: R$ 100,00") chega DEPOIS do resto da página — às vezes 10 s depois. ("Atividade de
-  // pagamento" também está no menu lateral, então não serve de sinal.) Espera o Pix do mesmo valor aparecer nos dados ou na tela.
-  const labelSeen = () => byText(document, /^PIX:\s*R\$\s?[\d.,]+$/i).some((e) => Math.abs(money(ownText(e)) - job.amount) < 0.005)
-  await until(() => pendingFromData() || labelSeen() || /Fundos pré-pagos pendentes/i.test(document.body.innerText), job.advanced ? 25_000 : 12_000)
-  await wait(1000)
-  const old = pendingFromData() || await pendingLink()
-  if (old) return openPay(old, `a Meta já tinha um Pix pendente de ${brl(job.amount)} nesta conta: lendo o código dele (nenhum Pix novo criado)…`, !job.advanced && !job.lookOnly)
-  // Página recarregada depois de um "Avançar" sem resposta: NUNCA gera outro. A Meta pode levar alguns minutos para pôr
-  // o Pix criado em "Fundos pré-pagos pendentes": recarrega e procura de novo até 4 vezes (≈ 3 min) antes de desistir.
-  if (job.advanced || job.lookOnly) {
-    const k = `uc-pix-reload-${job.id}`
-    const n = Number(sessionStorage.getItem(k) || 0)
-    if (n < (job.advanced ? 4 : 1)) {
-      sessionStorage.setItem(k, String(n + 1))
-      if (job.advanced) await chrome.runtime.sendMessage({ type: 'screenStep', step: 'avancou' }).catch(() => undefined) // ainda esperando a Meta
-      await wait(20_000)
-      location.reload()
-      return
-    }
-    return done(job.advanced
-      ? 'a Meta ainda não mostrou o Pix criado depois do "Avançar". Pode ter gerado um Pix: tento ler de novo em 15 min, sem criar outro.'
-      : 'o Pix da tentativa anterior ainda não aparece nos pendentes da Meta. Pode ter gerado um Pix: procuro de novo em 15 min (só crio outro depois de 3 h).')
-  }
+  // v0.18.0: SEMPRE gera um Pix novo. Pix pendentes antigos (o cliente não pagou) não são lidos nem reaproveitados.
+  // Página recarregada depois de um "Avançar" desta mesma tentativa: não clica de novo aqui; a próxima rodada gera outro.
+  if (job.advanced) return done('a página da Meta recarregou depois do "Avançar" sem mostrar o código. Gero um Pix novo na próxima rodada (3 min).')
   add.click()
   const dlg = await until(() => { const d = dialog(); return d && /Adicionar fundos/i.test(d.innerText) && d.querySelector('input') ? d : null }, 30_000)
   if (!dlg) return done('a janela "Adicionar fundos" não abriu. Nada foi gerado.')
@@ -189,26 +125,48 @@
   window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin)
   await wait(300) // o aviso chega à página de forma assíncrona: só clica depois
   const linksBefore = new Set(payLinks())
+  const codesBefore = new Set(screenCodes())
   next[0].click()
-  const open = await until(() => seen || third || payLinks().find((h) => !linksBefore.has(h)) || byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0], 50_000)
-  if (typeof open === 'string' && !third) third = open // link novo para a EBANX/dLocal na tela: usa o endereço, sem clicar
-  if (!open) {
-    // Nada apareceu: recarrega a página. O Pix criado aparece em "Fundos pré-pagos pendentes" e é lido de lá (sem gerar outro).
-    window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
-    location.reload()
-    return
+  // Até 2 min: o código pode vir (1) na própria tela, (2) numa segunda tela/aba (EBANX/dLocal) ou (3) na resposta da Meta.
+  let open = null
+  for (const t0 = Date.now(); !open && Date.now() - t0 < 120_000;) {
+    const fresh = screenCodes().filter((c) => !codesBefore.has(c))
+    if (seen || third) open = true
+    else if (fresh.length) open = { code: fresh }
+    else if (payLinks().find((h) => !linksBefore.has(h))) open = payLinks().find((h) => !linksBefore.has(h))
+    else if (byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0]) open = byText(document, /^(Abrir PIX|Voltar para PIX)$/i)[0]
+    else {
+      const c = await chrome.runtime.sendMessage({ type: 'myChild' }).catch(() => null)
+      if (c?.child) open = { child: true }
+    }
+    if (!open) await wait(700)
   }
+  window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
+  if (!open) return done('a Meta não mostrou o Pix em 2 min depois do "Avançar". Pode ter gerado um Pix: gero um novo na próxima rodada (3 min).')
+  if (open.child) return done('a Meta abriu a segunda tela do Pix: lendo o código nela…')
+  if (open.code && !seen) {
+    if (open.code.length > 1) return done('a tela mostrou mais de um código Pix. Pode ter gerado um Pix: copie e use "Colar um Pix" no Undercut.')
+    seen = { code: open.code[0] }
+  }
+  if (typeof open === 'string' && !third) third = open // link novo para a EBANX/dLocal na tela: usa o endereço, sem clicar
   if (seen) {
     window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
     // Guarda AQUI, para a conta e o valor deste pedido, antes de a janela fechar.
-    if (!seen.code || !/^000201/.test(seen.code)) return done('a Meta gerou o Pix mas não devolveu o código. Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.')
+    if (!seen.code || !/^000201/.test(seen.code) || !crcOk(seen.code)) return done('a Meta gerou o Pix mas não devolveu o código. Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.')
     if (seen.payer && seen.payer !== String(job.account_id)) return done('a Meta devolveu outra conta. Nada foi guardado.')
     if (seen.cents != null && seen.cents !== Math.round(job.amount * 100)) return done('a Meta devolveu outro valor. Nada foi guardado.')
+    const emv = emvAmount(seen.code)
+    if (emv != null && Math.abs(emv - job.amount) > 0.004) return done(`o código Pix da tela é de ${brl(emv)}, não de ${brl(job.amount)}. Nada foi guardado.`)
     const r = await chrome.runtime.sendMessage({ type: 'capture', body: { account_id: String(job.account_id), amount: job.amount, code: seen.code, expires_at: seen.expires } }).catch(() => null)
     return done(r?.ok ? `Pix de ${brl(job.amount)} guardado ✓` : `Pix gerado, mas o Undercut não guardou: ${r?.message || 'sem resposta'}. Pode ter gerado um Pix.`)
   }
   if (!third) { window.postMessage({ source: 'uc-pix-popup', on: true }, location.origin); await wait(300); open.click() }
-  const url = await until(() => third, 30_000)
+  let url = null
+  for (const t0 = Date.now(); !url && Date.now() - t0 < 60_000;) {
+    if (third) url = third
+    else if ((await chrome.runtime.sendMessage({ type: 'myChild' }).catch(() => null))?.child) { window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin); return done('a Meta abriu a segunda tela do Pix: lendo o código nela…') }
+    else await wait(700)
+  }
   window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
   if (!url) return done('"Abrir PIX" não abriu a tela do Pix. Confira a conta no Gerenciador.')
   const r = await chrome.runtime.sendMessage({ type: 'openThird', url, id: job.id, account_id: String(job.account_id), amount: job.amount, client_name: job.client_name })

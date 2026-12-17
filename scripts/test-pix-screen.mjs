@@ -35,7 +35,7 @@ const pendingData = () => pendingAmount && pendingVia === 'data' ? `<script type
 let deadAmount = 0 // Pix morto ("Data de vencimento indisponível") de mesmo valor na lista
 const deadHtml = () => deadAmount ? `<div><div><span>PIX: R$${deadAmount},00</span><span>Data de vencimento indisponível</span></div><div role="button" id="dead"><span>Mais opções</span></div></div>` : ''
 const pendingHtml = () => pendingData() + (deadAmount && !pendingAmount ? '<h3>Fundos pré-pagos pendentes</h3>' + deadHtml() : '') + (pendingAmount ? `<h3>Fundos pré-pagos pendentes</h3>${deadHtml()}<div><div><span>PIX: R$${pendingAmount},00</span><span>Expira em 14/12/2026</span></div><div role="button" id="more"><span>Mais opções</span></div></div>` : '')
-const details = () => `<!doctype html><title>Gerenciador</title><h1>CA 03</h1><div><h3>Fundos disponíveis</h3><div role="button"><span>Mais opções</span></div></div><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div>${pendingHtml()}<h3>Atividade de pagamento</h3><script>
+const details = () => `<!doctype html><title>Gerenciador</title><script>window.__ucCode = (n) => ({ ${[110, 300].map((n) => `${n}: '${pix('I' + n)}'`).join(', ')} })[n]</script><h1>CA 03</h1><div><h3>Fundos disponíveis</h3><div role="button"><span>Mais opções</span></div></div><div role="button" id="add"><span>Adicionar saldo</span></div><div id="app"></div>${pendingHtml()}<h3>Atividade de pagamento</h3><script>
 const more = document.getElementById('more')
 if (more) more.onclick = () => { const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.innerHTML = '<a href="${SHIM(pendLink(pendingAmount))}" target="_blank"><span>Baixar</span></a>'; document.body.append(m) }
 fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_dtsg: 'SEGREDO-DTSG', lsd: 'SEGREDO-LSD', __user: '61550000000000', __a: '1', doc_id: '111', fb_api_req_friendly_name: 'BillingHubLoad', variables: '{}' }) })
@@ -52,6 +52,11 @@ document.getElementById('add').onclick = () => {
     if ('${mode}' !== 'popup') {
       fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_api_req_friendly_name: 'FakeCreatePix', amount: v.value }) })
       if ('${mode}' === 'silent') { d.style.display = 'none'; return }
+      const n0 = Number(v.value.replace(/[^\\d,]/g, '').replace(',', '.'))
+      // 'inline': o código aparece na própria janela da Meta (campo + QR), sem segunda tela.
+      if ('${mode}' === 'inline') { setTimeout(() => { d.innerHTML = '<p>Pague com Pix</p><input readonly value="' + window.__ucCode(n0) + '"><div role="button">Copiar código</div>' }, 600); return }
+      // 'tab': a Meta abre a segunda tela numa ABA nova por um endereço intermediário (não passa pelo hook).
+      if ('${mode}' === 'tab') { setTimeout(() => { const a = document.createElement('a'); a.href = 'https://www.facebook.com/pix/redirect?n=' + n0; a.target = '_blank'; document.body.append(a); HTMLAnchorElement.prototype.click.call(a) }, 400); return }
       const n = Number(v.value.replace(/[^\\d,]/g, '').replace(',', '.'))
       setTimeout(() => { d.innerHTML = '<p>Continue com PIX</p><a href="https://l.facebook.com/l.php?u=' + encodeURIComponent('https://customer-local-latam.ebanx.com/pix/checkout?hash=H' + n) + '" target="_blank"><span>Abrir PIX</span></a>'; d.querySelector('a').click() }, 400)
       return
@@ -71,6 +76,8 @@ await ctx.route('https://undercuthub.vercel.app/api/v1/pix/**', async (r) => {
   captured.push(cap)
   return r.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ data: { client_name: 'Cliente D' } }) })
 })
+// Endereço intermediário que a Meta abre numa aba nova: leva à tela da dLocal.
+await ctx.route('https://www.facebook.com/pix/**', (r) => { const n = new URL(r.request().url()).searchParams.get('n'); return r.fulfill({ contentType: 'text/html', body: `<script>location.replace('https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&n=${n}')</script>` }) })
 // Redireciona pela página (o 302 do Playwright não passa pela rota falsa da dLocal em janela aberta pela extensão).
 await ctx.route('https://www.facebook.com/billing_interfaces/**', (r) => r.fulfill({ contentType: 'text/html', body: `<script>location.replace('https://facebook.dlocal.com/fb-payments?payment_method_code=PQ&signed_request=X')</script>` }))
 await ctx.route('https://facebook.dlocal.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<p>Meta</p><p>Valor a pagar: R$ ${shownAmount}</p><div class="copy-button"><button data-clipboard-text="${pix('D' + shownAmount)}">Copiar código</button></div>` }))
@@ -131,82 +138,52 @@ try {
   const r4 = await tick()
   log(captured.length === 2 && /inválid/.test(r4), 'conta inválida: não abre nada')
 
-  // EBANX por link comum (como a Meta faz desde 14/12/2026)
-  queue = [{ id: 'f', account_id: D, account_name: 'Conta D', client_name: 'Cliente F', amount: 300 }]
-  await reset(); mode = 'anchor'; pendingAmount = 0
-  await tick(); await waitCap(3)
-  log(captured.length === 3 && captured[2].code === pix('E300') && captured[2].amount === 300 && created.length === 1, `EBANX por link <a target=_blank>: lê o endereço e guarda o código (${captured.length} guardados, ${created.length} criados)`)
-
-  // Pix criado sem nada na tela: recarrega e lê em "Fundos pré-pagos pendentes", sem criar outro
-  await reset(); mode = 'silent'; pendingAmount = 0
-  const r6 = await tick(); await waitCap(4, 30000)
-  log(captured.length === 4 && captured[3].code === pix('E300') && created.length === 2, `nada depois do "Avançar": recarrega e lê o Pix pendente (1 só criado) — ${r6.split('\n').pop()}`)
-
-  // Já há um Pix pendente do mesmo valor: usa esse, NÃO cria outro
-  await reset(); mode = 'anchor'; pendingAmount = 300
-  const r7 = await tick(); await waitCap(5, 30000)
-  log(captured.length === 5 && created.length === 2 && /nenhum Pix novo/.test(r7), `Pix pendente do mesmo valor: reaproveita, nenhum criado — ${r7.split('\n').pop()}`)
-
-  // Pendente nos dados da página (como a Meta real): lê sem abrir menu
-  await reset(); mode = 'anchor'; pendingAmount = 300; pendingVia = 'data'
-  const r8 = await tick(); await waitCap(6, 30000)
-  log(captured.length === 6 && captured[5].code === pix('E300') && created.length === 2 && /nenhum Pix novo/.test(r8), `Pix pendente nos dados da página: reaproveita sem menu — ${r8.split('\n').pop()}`)
-  pendingVia = 'menu'
-
-  // Pendente de OUTRO valor: não serve, cria o do valor pedido
-  await reset(); mode = 'anchor'; pendingAmount = 250
-  await tick(); await waitCap(7)
-  log(captured.length === 7 && captured[6].amount === 300 && created.length === 3, 'pendente de outro valor: ignora e gera o do valor pedido')
-
-  // Meta lenta (15/12/2026): o Pix criado só aparece nos pendentes no 3º carregamento → recarrega e lê, sem criar outro
-  await reset(); mode = 'silent'; pendingAmount = 0; delayLoads = 2
-  const r9 = await tick(); await waitCap(8, 30000)
-  log(captured.length === 8 && captured[7].code === pix('E300') && created.length === 4, `Pix aparece só depois de recarregar 2 vezes: lê (1 só criado) — ${r9.split('\n').pop()}`)
-
-  // Meta não mostra o Pix nem depois de várias recargas → avisa, e nas próximas rodadas SÓ procura (nunca cria outro)
-  await reset(); mode = 'silent'; pendingAmount = 0; delayLoads = 99
-  const r10 = await tick()
-  log(created.length === 5 && /Pode ter gerado/.test(r10) && captured.length === 8, `Pix não aparece: desiste sem criar outro — ${r10.split('\n').pop()}`)
-  await reset(true)
-  const r11 = await tick()
-  log(created.length === 5 && /anterior ainda não aparece/.test(r11), `próxima rodada só procura (nenhum criado) — ${r11.split('\n').pop()}`)
-  await reset(true); hideLoads = 0
-  const r12 = await tick(); await waitCap(9, 30000)
-  log(captured.length === 9 && created.length === 5 && /nenhum Pix novo/.test(r12), `quando aparece, lê o mesmo Pix (nenhum criado) — ${r12.split('\n').pop()}`)
-
   }
 
-  // Pix pendente cujo link é pay.dlocal.com (16/12/2026): a extensão roda lá e lê o código do campo, sem criar outro
-  await reset(); mode = 'anchor'; pendingAmount = 110; pendingVia = 'data'; pendingHost = 'dlocal'; delayLoads = 0; hideLoads = 0
-  queue = [{ id: 'g', account_id: D, account_name: 'Conta D', client_name: 'Cliente G', amount: 110 }]
+  // v0.18.0: SEMPRE gera um Pix novo, mesmo com Pix pendente antigo do mesmo valor na conta
+  queue = [{ id: 'f', account_id: D, account_name: 'Conta D', client_name: 'Cliente F', amount: 300 }]
+  await reset(); mode = 'anchor'; pendingAmount = 300; pendingVia = 'data'; pendingHost = 'dlocal'
   let c0 = captured.length, k0 = created.length
-  const r13 = await tick(); await waitCap(c0 + 1, 40000)
-  log(captured.length === c0 + 1 && captured[c0].code === pix('L110') && captured[c0].amount === 110 && created.length === k0 && /nenhum Pix novo/.test(r13), `pendente em pay.dlocal.com: lê o código (nenhum criado) — ${r13.split('\n').pop()}`)
+  const r5 = await tick(); await waitCap(c0 + 1)
+  log(captured.length === c0 + 1 && captured[c0].code === pix('E300') && created.length === k0 + 1 && !/pendente/.test(r5), `com Pix pendente antigo: ignora e gera um NOVO (${created.length - k0} criado) — ${r5.split('\n').pop()}`)
 
-  // O pendente é um código JÁ usado em outro abastecimento (cliente não pagou aquele): marca, não insiste, e gera um Pix novo
-  usedCodes.add(pix('L110'))
+  // Pendente pelo menu também é ignorado
+  await reset(); pendingVia = 'menu'; pendingHost = 'ebanx'; c0 = captured.length; k0 = created.length
+  await tick(); await waitCap(c0 + 1)
+  log(captured.length === c0 + 1 && created.length === k0 + 1, 'pendente no menu "Mais opções": não abre, gera um novo')
+  pendingAmount = 0
+
+  // Código direto na tela da Meta (sem segunda tela)
+  await reset(); mode = 'inline'; c0 = captured.length; k0 = created.length
+  const r7 = await tick(); await waitCap(c0 + 1, 30000)
+  log(captured.length === c0 + 1 && captured[c0].code === pix('I300') && captured[c0].amount === 300 && created.length === k0 + 1, `código aparece na própria tela: lê e guarda — ${r7.split('\n').pop()}`)
+
+  // Segunda tela aberta numa ABA nova pela Meta (endereço intermediário): a extensão acompanha a aba e lê o código
+  await reset(); mode = 'tab'; c0 = captured.length; k0 = created.length
+  const r8 = await tick(); await waitCap(c0 + 1, 90000)
+  log(captured.length === c0 + 1 && captured[c0].code === pix('D300') && created.length === k0 + 1, `segunda tela em aba nova: acompanha e guarda — ${r8.split('\n').pop()}`)
+  await new Promise((ok) => setTimeout(ok, 6000))
+  const left2 = await sw.evaluate(async () => (await chrome.tabs.query({})).map((t) => t.url).filter((u) => /facebook|dlocal/.test(u)))
+  log(left2.length === 0, `fecha a aba nova depois de guardar ${left2.join(' ')}`)
+
+  // Código já usado (409): não insiste nele e gera outro na próxima rodada
+  await reset(); mode = 'anchor'; usedCodes.add(pix('E110'))
   queue = [{ id: 'h', account_id: D, account_name: 'Conta D', client_name: 'Cliente H', amount: 110 }]
-  await reset(); c0 = captured.length; k0 = created.length
+  c0 = captured.length
   await tick(); await new Promise((ok) => setTimeout(ok, 8000))
-  const st = await sw.evaluate(() => chrome.storage.local.get(['usedPay', 'retryAt', 'reported']))
-  log(captured.length === c0 && Object.keys(st.usedPay || {}).some((k) => k.includes('pay.dlocal.com')) && st.retryAt.h - Date.now() < 40_000 && st.reported.h, 'código já usado: marca o link, avisa e tenta de novo em 30 s')
-  await reset(); pendingHost = 'dlocal'
-  const r15 = await tick(); await waitCap(c0 + 1, 60000)
-  log(captured.length === c0 + 1 && captured[c0].code === pix('E110') && created.length === k0 + 1, `próxima rodada ignora o pendente usado e gera um Pix novo (${created.length - k0} criado) — ${r15.split('\n').pop()}`)
+  const st = await sw.evaluate(() => chrome.storage.local.get(['retryAt', 'reported', 'maybe']))
+  log(captured.length === c0 && st.retryAt.h - Date.now() < 40_000 && st.reported.h && !Object.keys(st.maybe || {}).length, 'código já usado: avisa e tenta de novo em 30 s, sem "só procurar"')
+  usedCodes.clear()
 
-  // Pix morto na lista ("Data de vencimento indisponível", visto em 16/12/2026): ignora e gera um novo
-  queue = [{ id: 'i', account_id: D, account_name: 'Conta D', client_name: 'Cliente I', amount: 110 }]
-  await reset(); usedCodes.clear(); pendingAmount = 0; deadAmount = 110; pendingVia = 'menu'; pendingHost = 'ebanx'; mode = 'anchor'
-  c0 = captured.length; k0 = created.length
-  const r16 = await tick(); await waitCap(c0 + 1, 60000)
-  log(captured.length === c0 + 1 && captured[c0].code === pix('E110') && created.length === k0 + 1, `pendente "vencimento indisponível": ignora e gera um Pix novo — ${r16.split('\n').pop()}`)
-  deadAmount = 0
-
-  // Pendente antigo cuja tela não mostra o código em 4 min: descarta o link, sem "pode ter gerado", e tenta em 30 s
-  await sw.evaluate(() => chrome.storage.local.set({ pending: { 999: { id: 'j', account_id: '1', amount: 110, client_name: 'J', at: Date.now() - 5 * 60_000, close: true, url: 'facebook.dlocal.com/fb-payments?x=1', reuse: true } }, maybe: {} }))
-  await tick()
-  const sj = await sw.evaluate(() => chrome.storage.local.get(['maybe', 'usedPay', 'retryAt']))
-  log(!sj.maybe.j && sj.usedPay['facebook.dlocal.com/fb-payments?x=1'] && sj.retryAt.j - Date.now() < 40_000, 'pendente antigo que não abriu: descarta o link e tenta de novo em 30 s (não fica só procurando)')
+  // Nada aparece depois do "Avançar": NÃO fica só procurando; a próxima rodada gera um Pix novo
+  queue = [{ id: 'k', account_id: D, account_name: 'Conta D', client_name: 'Cliente K', amount: 110 }]
+  await reset(); mode = 'silent'; pendingAmount = 0; c0 = captured.length; k0 = created.length
+  const r10 = await tick()
+  const s10 = await sw.evaluate(() => chrome.storage.local.get(['retryAt', 'maybe']))
+  log(created.length === k0 + 1 && /gero um novo/.test(r10) && s10.retryAt.k - Date.now() <= 3 * 60_000 + 5000 && !Object.keys(s10.maybe || {}).length, `nada na tela: tenta gerar outro em 3 min — ${r10.split('\n').pop()}`)
+  await reset(); mode = 'inline'
+  const r11 = await tick(); await waitCap(c0 + 1, 30000)
+  log(created.length === k0 + 2 && captured.length === c0 + 1 && captured[c0].code === pix('I110'), `próxima rodada gera um Pix novo e guarda — ${r11.split('\n').pop()}`)
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
 } finally {

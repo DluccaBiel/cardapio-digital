@@ -1,4 +1,4 @@
-// Abastecimento PIX — coleta 100% automática (v0.17.0): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.18.0: sempre gera um Pix novo): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
@@ -66,8 +66,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
             ? `o Pix pendente de ${v} desta conta é um código JÁ enviado em outro abastecimento (o cliente ainda não pagou aquele). Não reenvio: procuro outro pendente ou gero um Pix novo em 30 s.`
             : `o Pix pendente antigo de ${v} desta conta não serviu (${String(msg.line).slice(0, 120)}). Não uso mais ele: procuro outro pendente ou gero um Pix novo em 30 s.`
         } else {
-          // O Pix pode ter sido criado na Meta sem chegar ao Undercut: avisa na tela e não gera outro tão cedo.
-          retryAt[mine.id] = Date.now() + 15 * 60_000 // a próxima volta lê o Pix pendente da Meta em vez de criar outro
+          // v0.18.0: não lê pendentes antigos: em 3 min gera um Pix NOVO.
+          retryAt[mine.id] = soon[mine.id] = Date.now() + 3 * 60_000
         }
         reported[mine.id] = Date.now() // a rodada que abriu esta tela não pode apagar este aviso com "lendo o código dele"
         await chrome.storage.local.set({ retryAt, usedPay, reported, soon })
@@ -84,6 +84,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const j = sender.tab && screenJobs[sender.tab.id]
       return j && Date.now() - j.at < 11 * 60_000 ? { ...j, used: Object.keys(usedPay).filter((k) => Date.now() - usedPay[k] < USED_TTL) } : null
     })().then(reply)
+    return true
+  }
+  // A Meta abriu uma aba/janela nova (segunda tela do Pix) a partir da tela desta conta?
+  if (msg.type === 'myChild') {
+    chrome.storage.local.get('screenJobs').then(({ screenJobs = {} }) => reply({ child: Boolean(sender.tab && screenJobs[sender.tab.id]?.child) }))
     return true
   }
   if (msg.type === 'screenStep') {
@@ -126,6 +131,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
 })
 
+// A Meta pode abrir a segunda tela do Pix numa ABA/JANELA nova (sem passar pelo hook): a aba nova nasce com o
+// "openerTabId" da tela da conta. Passa a representar o mesmo pedido e o ebanx.js lê o código quando ela chegar na EBANX/dLocal.
+chrome.tabs.onCreated.addListener((tab) => {
+  if (!tab.openerTabId) return
+  locked(async () => {
+    const { screenJobs = {}, pending = {} } = await chrome.storage.local.get(['screenJobs', 'pending'])
+    const j = screenJobs[tab.openerTabId]
+    if (!j || !j.advanced) return
+    j.child = tab.id
+    pending[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true }
+    await chrome.storage.local.set({ screenJobs, pending })
+    // Janela escondida também precisa da página "acordada" para a EBANX/dLocal desenhar o código.
+    await awake(true)
+  })
+})
+
 // ---------- coleta automática ----------
 // A cada 30 s: se há pedido esperando o Pix, gera sozinho. Contas que já se sabe que usam a TELA vão direto para ela
 // (várias ao mesmo tempo, cada uma na própria janela minimizada); as outras usam o pedido direto da Meta numa aba
@@ -140,9 +161,8 @@ chrome.runtime.onInstalled.addListener(ensureAlarm)
 // e o pedido ficava 3 h só procurando. Essas marcas têm o mesmo horário do aviso (reported): limpa só elas.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason !== 'update') return
-  const { maybe = {}, reported = {}, retryAt = {} } = await chrome.storage.local.get(['maybe', 'reported', 'retryAt'])
-  for (const id of Object.keys(maybe)) if (reported[id] === maybe[id]) { delete maybe[id]; delete retryAt[id] }
-  await chrome.storage.local.set({ maybe, retryAt })
+  // v0.18.0: não existe mais "só procurar o pendente": libera todos os pedidos para gerar um Pix novo já.
+  await chrome.storage.local.set({ maybe: {}, retryAt: {}, soon: {} })
 })
 chrome.runtime.onStartup.addListener(ensureAlarm)
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === AUTO) self.ucAutoTick() })
@@ -169,12 +189,9 @@ async function tabReady(id, ms = 40_000) {
   while (Date.now() - t0 < ms) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) return false; if (t.status === 'complete') return true; await wait(400) }
   return false
 }
-/** Pode ter criado um Pix na Meta sem o código chegar: espera 1 h antes de gerar outro (evita Pix repetidos). */
-const MAYBE = /Pode ter gerado|Pix gerado|demorou demais|abrindo a segunda tela|tela da EBANX/
-/** Nada foi gerado (pode tentar de novo logo). */
-const NOTHING = /Nada foi gerado|não respondeu|Sem resposta|Faça login/
 /** Próxima tentativa do pedido conforme o que aconteceu. */
-const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : line && MAYBE.test(line) ? 15 * 60_000 : line && NOTHING.test(line) ? 3 * 60_000 : 15 * 60_000)
+// v0.18.0: qualquer falha = gera um Pix NOVO em 3 min (o que está lendo a 2ª tela fica de fora enquanto ela estiver aberta).
+const nextTry = (line, now) => now + (line && /guardado ✓/.test(line) ? 60 * 60_000 : 3 * 60_000)
 /** Conta que usa a tela: lembrada por 1 dia (depois tenta o pedido direto de novo). */
 const ROUTE_TTL = 24 * 60 * 60_000
 const viaScreen = (routes, id) => typeof routes[String(id)] === 'number' && Date.now() - routes[String(id)] < ROUTE_TTL
@@ -197,12 +214,13 @@ self.ucAutoTick = async function () {
   const now = Date.now()
   for (const id of Object.keys(retryAt)) if (now > retryAt[id] + 60 * 60_000) delete retryAt[id]
   // retryAt[id] = a partir de quando o pedido pode ser tentado de novo.
-  const todo = items.filter((i) => !(retryAt[i.id] && now < retryAt[i.id]))
+  // Pedido cuja 2ª tela do Pix ainda está aberta lendo o código: espera ela terminar (até 4 min).
+  const reading = new Set(Object.values(pending).filter((p) => now - p.at < 4 * 60_000).map((p) => p.id))
+  const todo = items.filter((i) => !(retryAt[i.id] && now < retryAt[i.id]) && !reading.has(i.id))
   if (!todo.length) return 'nada novo'
   await chrome.storage.local.set({ autoLock: now, retryAt: { ...retryAt, ...Object.fromEntries(todo.map((i) => [i.id, now + 15 * 60_000])) } })
   // Pedido que pode já ter criado um Pix vai pela tela, só para procurar o pendente (nunca pelo pedido direto, que criaria outro).
-  const { maybe: mb0 = {} } = await chrome.storage.local.get('maybe')
-  const looking = (i) => Boolean(mb0[i.id] && now - mb0[i.id] < 3 * 60 * 60_000)
+  const looking = () => false // v0.18.0: nunca só procura pendente antigo
   const direct = todo.filter((i) => !viaScreen(routes, i.account_id) && !looking(i))
   const screen = todo.filter((i) => viaScreen(routes, i.account_id) || looking(i))
   const lines = []
@@ -235,16 +253,7 @@ self.ucAutoTick = async function () {
     const { soon = {} } = await chrome.storage.local.get('soon')
     for (const it of todo) t[it.id] = soon[it.id] && Date.now() - soon[it.id] < 5 * 60_000 ? soon[it.id] : nextTry(result[it.id], Date.now())
     for (const it of todo) delete soon[it.id]
-    // Pedido que PODE ter criado um Pix: nas próximas 3 h só procura o Pix pendente na Meta, nunca cria outro.
-    const { maybe: mb = {} } = await chrome.storage.local.get('maybe')
-    for (const id of Object.keys(mb)) if (Date.now() - mb[id] > 3 * 60 * 60_000) delete mb[id]
-    for (const it of todo) {
-      const l = result[it.id]
-      if (l && /guardado ✓|lendo o código dele/.test(l)) delete mb[it.id]
-      // Só o que é dúvida de verdade (não "abrindo a tela do Pix", que segue sozinho e guarda o código depois).
-      else if (l && /Pode ter gerado|demorou demais|Pix gerado, mas/.test(l) && !mb[it.id]) mb[it.id] = Date.now()
-    }
-    await chrome.storage.local.set({ retryAt: t, maybe: mb, soon, autoLast: { at: Date.now(), lines } })
+    await chrome.storage.local.set({ retryAt: t, maybe: {}, soon, autoLast: { at: Date.now(), lines } })
     await reportLines(key, todo, lines)
     return lines.join('\n')
   } finally {
@@ -266,7 +275,7 @@ async function stalePending(key) {
     return out
   })
   if (!old.length) return
-  const { maybe = {}, retryAt = {}, usedPay = {}, soon = {} } = await chrome.storage.local.get(['maybe', 'retryAt', 'usedPay', 'soon'])
+  const { retryAt = {}, usedPay = {}, soon = {} } = await chrome.storage.local.get(['retryAt', 'usedPay', 'soon'])
   for (const x of old) {
     if (x.win) await chrome.windows.remove(x.win).catch(() => undefined)
     else if (x.close && x.tab) await chrome.tabs.remove(x.tab).catch(() => undefined)
@@ -274,15 +283,15 @@ async function stalePending(key) {
     // Pix pendente ANTIGO que não abriu o código (ex.: "Data de vencimento indisponível"): nada novo foi criado agora.
     // Descarta esse link e tenta de novo em 30 s (outro pendente ou um Pix novo).
     if (x.reuse && x.url) { usedPay[x.url] = Date.now(); retryAt[x.id] = soon[x.id] = Date.now() + 30_000; continue }
-    maybe[x.id] = maybe[x.id] || Date.now(); retryAt[x.id] = Date.now() + 3 * 60_000
+    retryAt[x.id] = soon[x.id] = Date.now() + 60_000 // v0.18.0: gera um Pix novo em 1 min
   }
   await chrome.storage.local.set({ usedPay, soon })
   const { reported = {} } = await chrome.storage.local.get('reported')
   for (const x of old) if (x.id) reported[x.id] = Date.now()
-  await chrome.storage.local.set({ maybe, retryAt, reported })
+  await chrome.storage.local.set({ retryAt, reported })
   const items = old.filter((x) => x.id).map((x) => ({ id: x.id, message: x.reuse
     ? 'o Pix pendente antigo desta conta não mostrou o código em 4 min (deve estar vencido). Não uso mais ele: procuro outro pendente ou gero um Pix novo em 30 s.'
-    : 'a tela do Pix (EBANX/dLocal) não respondeu em 4 min. Pode ter gerado um Pix: tento ler o pendente de novo em 3 min, sem criar outro.' }))
+    : 'a segunda tela do Pix (EBANX/dLocal) não mostrou o código em 4 min. Gero um Pix novo em 1 min.' }))
   if (key && items.length) await fetch(`${HUB}/api/v1/pix/report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key }, body: JSON.stringify({ items }) }).catch(() => undefined)
 }
 
@@ -331,8 +340,7 @@ async function screenTry(item, visible) {
     visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
   )
   const tab = win.tabs[0]
-  const { maybe = {} } = await chrome.storage.local.get('maybe')
-  const lookOnly = Boolean(maybe[item.id] && Date.now() - maybe[item.id] < 3 * 60 * 60_000)
+  const lookOnly = false
   await edit('screenJobs', (jobs) => {
     for (const [id, j] of Object.entries(jobs)) if (Date.now() - j.at > 10 * 60_000) delete jobs[id]
     jobs[tab.id] = { id: item.id, account_id: String(item.account_id), amount: item.amount, client_name: item.client_name, at: Date.now(), visible, lookOnly }
@@ -342,15 +350,18 @@ async function screenTry(item, visible) {
   // Até 2 min para chegar ao "Avançar"; depois dele, mais 3 min para a Meta mostrar o Pix ou, sem resposta, recarregar a
   // página e ler o Pix em "Fundos pré-pagos pendentes" (nunca fecha a janela no meio).
   // "advanced" é renovado a cada nova procura depois do "Avançar" (o screen.js recarrega e procura até 4 vezes).
-  while (!line && Date.now() - (advanced || t0) < (advanced ? 180_000 : 120_000) && Date.now() - t0 < 600_000) {
+  while (!line && Date.now() - (advanced || t0) < (advanced ? 240_000 : 120_000) && Date.now() - t0 < 600_000) {
     await wait(1500)
     await chrome.storage.local.set({ autoLock: Date.now() }) // ainda rodando: não deixa outra rodada começar junto
     const { screenJobs: s = {} } = await chrome.storage.local.get('screenJobs')
     line = s[tab.id]?.result || null
     advanced = s[tab.id]?.advanced || 0
   }
-  await edit('screenJobs', (jobs) => { delete jobs[tab.id] })
+  const child = await edit('screenJobs', (jobs) => { const c = jobs[tab.id]?.child; delete jobs[tab.id]; return c })
   await wait(4000) // deixa a Meta terminar de gravar antes de fechar
-  await chrome.windows.remove(win.id).catch(() => undefined)
-  return line || (advanced ? `${item.client_name}: a Meta não terminou depois do "Avançar". Pode ter gerado um Pix: confira em Pagamentos no Gerenciador.` : `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi gerado.`)
+  // A segunda tela do Pix abriu como aba NESTA janela: fecha só a aba da conta (a outra ainda está lendo o código e fecha sozinha).
+  const childTab = child ? await chrome.tabs.get(child).catch(() => null) : null
+  if (childTab && childTab.windowId === win.id) await chrome.tabs.remove(tab.id).catch(() => undefined)
+  else await chrome.windows.remove(win.id).catch(() => undefined)
+  return line || (advanced ? `${item.client_name}: a Meta não terminou depois do "Avançar". Gero um Pix novo na próxima rodada (3 min).` : `${item.client_name}: a tela da Meta não respondeu em 2 min. Nada foi gerado.`)
 }

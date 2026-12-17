@@ -9,6 +9,8 @@
   const session = {} // campos de sessão do último pedido GraphQL da própria Meta (memória desta aba)
   const SESSION_SKIP = /^(doc_id|variables|fb_api_req_friendly_name|fb_api_caller_class|server_timestamps|fb_api_analytics_tags)$/
   const PIX_MUTATION = /AddFunds.*Mutation/
+  // Respostas que podem trazer o Pix RECÉM-criado (não a lista de pendentes antigos).
+  const FRESH = /^(?!.*Pending).*(AddFunds|Pix|ThirdParty|Payment).*Mutation/i
 
   window.addEventListener('message', (e) => {
     if (e.source !== window) return
@@ -159,6 +161,19 @@
         expires: Number(st.expiration_time) > 0 ? new Date(Number(st.expiration_time) * 1000).toISOString() : null,
       } }, location.origin)
     }
+    // v0.18.0: durante a geração pela tela, o código pode vir numa resposta com outro nome (a Meta muda os nomes):
+    // procura um código Pix (000201…6304XXXX) em qualquer resposta GraphQL deste momento. Um só código, senão ignora.
+    // Nunca de respostas da lista de pendentes (traz links/códigos de Pix antigos).
+    else if (popupMode && res && text && FRESH.test(String(req?.fb_api_req_friendly_name || '')) && text.includes('000201')) {
+      const codes = new Set()
+      walk(res, (v) => { if (typeof v === 'string') (v.replace(/[\r\n\t]/g, '').match(/00020\d[\s\S]{40,560}?6304[0-9A-Fa-f]{4}/g) || []).forEach((c) => codes.add(c)); return v })
+      if (codes.size === 1) window.postMessage({ source: 'uc-pix-hook', seen: { code: [...codes][0], payer: null, cents: null, expires: null } }, location.origin)
+      // Endereço da segunda tela na mesma resposta (sem código): avisa a extensão.
+    } else if (popupMode && res && text && FRESH.test(String(req?.fb_api_req_friendly_name || '')) && /ebanx\.com|dlocal\.com|third_party_initialization/.test(text)) {
+      let link = null
+      walk(res, (v) => { if (!link && typeof v === 'string' && /^https:\/\//.test(v)) { const h = unwrap(v); if (THIRD.test(h) || PAYPAGE.test(h)) link = h } return v })
+      if (link) grab(link)
+    }
     if (!rec || NOISE.test(u.pathname)) return
     const q = {}
     for (const [k, v] of u.searchParams) q[k] = KEEP.test(k) ? v.slice(0, 80) : SECRET_KEY.test(k) ? '[oculto]' : scalar(v)
@@ -180,7 +195,7 @@
       if (rec || gql) {
         const b = init?.body
         const name = !gql ? '' : b instanceof URLSearchParams || (typeof FormData !== 'undefined' && b instanceof FormData) ? String(b.get('fb_api_req_friendly_name') || '') : String(b ?? '').match(/fb_api_req_friendly_name=([^&]+)/)?.[1] || ''
-        if (rec || PIX_MUTATION.test(name)) res.clone().text().then((t) => observe(method, url, init?.body, res.status, t)).catch(() => undefined)
+        if (rec || popupMode || PIX_MUTATION.test(name)) res.clone().text().then((t) => observe(method, url, init?.body, res.status, t)).catch(() => undefined)
         else observe(method, url, init?.body, res.status, null)
       }
     } catch { /* nunca atrapalha o site */ }
