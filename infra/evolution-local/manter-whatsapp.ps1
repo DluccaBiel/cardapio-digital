@@ -84,7 +84,8 @@ function Invoke-Timed([string]$exe, [string]$argline, [int]$sec) {
   try {
     $p = Start-Process -FilePath $exe -ArgumentList $argline -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     $null = $p.Handle
-    if (-not $p.WaitForExit($sec * 1000)) { try { $p.Kill() } catch { }; return @{ code = -1; out = '' } }
+    # Sem resposta no prazo: encerra o processo E os filhos (npx → node → vercel.exe), senão ficam presos para sempre.
+    if (-not $p.WaitForExit($sec * 1000)) { try { & taskkill.exe /PID $p.Id /T /F *> $null } catch { }; try { $p.Kill() } catch { }; return @{ code = -1; out = '' } }
     $p.WaitForExit()
     return @{ code = $p.ExitCode; out = ((Get-Content $out -Raw) + (Get-Content $err -Raw)) }
   } catch { return @{ code = -2; out = '' } } finally { Remove-Item $out, $err -Force -ErrorAction SilentlyContinue }
@@ -181,11 +182,14 @@ function Start-Tunnel {
 function Publish-Url($u) {
   Set-Beat 'gravando na Vercel'
   Write-Log 'Gravando o endereço novo na Vercel e fazendo o redeploy de produção…'
-  npx vercel env rm EVOLUTION_API_URL production --yes *> $null
-  $u | npx vercel env add EVOLUTION_API_URL production *> $null
-  if ($LASTEXITCODE -ne 0) { Write-Log 'Não consegui gravar na Vercel (login da Vercel?). Tento de novo na próxima volta.'; return }
-  npx vercel redeploy https://undercuthub.vercel.app --target production *> $null
-  if ($LASTEXITCODE -ne 0) { Write-Log 'O redeploy falhou. Tento de novo na próxima volta.'; return }
+  # 21/12/2026: o "vercel redeploy" ficou preso 9 h sem resposta e travou o vigia. Agora todo comando da Vercel tem prazo.
+  $null = Invoke-Timed 'cmd.exe' '/d /c npx vercel env rm EVOLUTION_API_URL production --yes' 120
+  Set-Beat 'gravando na Vercel'
+  $r = Invoke-Timed 'cmd.exe' "/d /c echo $u| npx vercel env add EVOLUTION_API_URL production" 120
+  if ($r.code -ne 0) { Write-Log 'Não consegui gravar na Vercel (login da Vercel? sem resposta em 2 min?). Tento de novo na próxima volta.'; return }
+  Set-Beat 'redeploy'
+  $r = Invoke-Timed 'cmd.exe' '/d /c npx vercel redeploy https://undercuthub.vercel.app --target production' 420
+  if ($r.code -ne 0) { Write-Log ('O redeploy falhou ou passou de 7 min (código {0}). Tento de novo na próxima volta.' -f $r.code); return }
   Set-Content -Path $pushed -Value $u -Encoding ascii
   Write-Log 'Undercut apontando para o túnel novo.'
 }
