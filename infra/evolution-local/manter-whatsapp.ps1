@@ -179,6 +179,10 @@ function Start-Tunnel {
   Write-Log 'O túnel não abriu em 3 min (veja tunel.log); tento de novo na próxima volta.'
   return $null
 }
+# A Cloudflare apagou o túnel (não volta sozinho): as últimas linhas do tunel.log dizem "Tunnel not found".
+function Test-TunnelDead {
+  try { $t = Get-Content $tlog -Tail 6 -ErrorAction Stop; return [bool]($t -match 'Tunnel not found') } catch { return $false }
+}
 function Publish-Url($u) {
   Set-Beat 'gravando na Vercel'
   Write-Log 'Gravando o endereço novo na Vercel e fazendo o redeploy de produção…'
@@ -247,9 +251,12 @@ while ($true) {
       Repair-EvolutionSession
       $u = Get-TunnelUrl
       if (Test-Tunnel $u) { $fails = 0 } else { $fails++ }
-      # 2 voltas seguidas sem resposta (ou túnel inexistente) = abre outro.
+      # 23/12/2026: a rede oscila e o cloudflared se reconecta sozinho em 1–2 min. Trocar o túnel nessa hora obriga
+      # outro redeploy e deixa o WhatsApp fora por mais tempo. Só troca com 4 voltas seguidas sem resposta (~3 min)
+      # ou quando a Cloudflare diz que o túnel não existe mais ("Tunnel not found", ex.: depois do PC dormir).
+      if ($fails -gt 0 -and (Test-TunnelDead)) { $fails = [Math]::Max($fails, 4) }
       # Túnel novo só a cada 5 min no máximo: pedir vários seguidos faz a Cloudflare não ativar os endereços.
-      if ((-not $u -or -not (Get-Process cloudflared -ErrorAction SilentlyContinue) -or $fails -ge 2) -and ((Get-Date) - $script:lastTunnel).TotalMinutes -ge 5) {
+      if ((-not $u -or -not (Get-Process cloudflared -ErrorAction SilentlyContinue) -or $fails -ge 4) -and ((Get-Date) - $script:lastTunnel).TotalMinutes -ge 5) {
         Write-Log 'Túnel fora do ar: abrindo outro.'
         $script:lastTunnel = Get-Date
         $u = Start-Tunnel
