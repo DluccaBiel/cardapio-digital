@@ -1,4 +1,4 @@
-// Abastecimento PIX — coleta 100% automática (v0.18.0: sempre gera um Pix novo): sem botão na página. Guarda a chave fora da página.
+// Abastecimento PIX — coleta 100% automática (v0.19.0: sempre um Pix novo, UMA conta por vez): sem botão na página. Guarda a chave fora da página.
 const HUB = 'https://undercuthub.vercel.app'
 // Leitura-e-escrita de screenJobs/pending em fila: várias telas rodam ao mesmo tempo e não podem apagar a anotação da outra.
 let chain = Promise.resolve()
@@ -110,7 +110,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const third = u.hostname === 'www.facebook.com' && u.pathname.startsWith('/billing_interfaces/third_party_initialization/')
       const pay = /(^|\.)ebanx\.com$/.test(u.hostname) || /(^|\.)dlocal\.com$/.test(u.hostname)
       if (u.protocol !== 'https:' || !(third || pay)) return { ok: false, message: 'A Meta mandou para um endereço inesperado. Não abri.' }
-      const win = await chrome.windows.create(j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
+      const win = await chrome.windows.create(j.visible === 'calm' ? { url: u.href, focused: false, type: 'normal', width: 1100, height: 800 } : j.visible ? { url: u.href, focused: true, type: 'normal', width: 1280, height: 900 } : { url: u.href, focused: false, state: 'minimized' })
       const tab = win.tabs[0]
       await edit('pending', (p) => { p[tab.id] = { id: j.id, account_id: j.account_id, amount: j.amount, client_name: j.client_name, at: Date.now(), close: true, win: win.id, url: payKey(u.href), reuse: Boolean(msg.reuse) } })
       return { ok: true }
@@ -153,7 +153,8 @@ chrome.tabs.onCreated.addListener((tab) => {
 // do Gerenciador. Repetição do mesmo pedido: 15 min se algo pode ter sido gerado; 3 min se nada foi gerado.
 const AUTO = 'uc-pix-auto'
 const ADS = 'https://adsmanager.facebook.com/adsmanager/billing_hub/accounts'
-const SCREEN_PARALLEL = 3
+// 30/12/2026: uma conta por vez. Três janelas da Meta juntas pesavam o PC e a Meta deixava de mostrar o Pix.
+const SCREEN_PARALLEL = 1
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
 const ensureAlarm = () => chrome.alarms.create(AUTO, { periodInMinutes: 0.5 })
 chrome.runtime.onInstalled.addListener(ensureAlarm)
@@ -329,7 +330,13 @@ async function awake(on) {
 async function screenJob(item) {
   if (!/^\d{5,25}$/.test(String(item.account_id))) return `${item.client_name}: conta inválida.`
   await awake(true) // desligado na próxima volta do relógio sem tela pendente (a 2ª tela do Pix ainda pode estar abrindo)
+  // Conta em que a janela escondida chegou ao "Avançar" e a Meta não mostrou o Pix: na próxima vez abre numa janela
+  // normal (sem roubar o foco), onde o Chrome não desacelera a página. Lembrado por 1 dia.
+  const { showAcct = {} } = await chrome.storage.local.get('showAcct')
+  const key = String(item.account_id)
+  if (showAcct[key] && Date.now() - showAcct[key] < 24 * 60 * 60_000) return screenTry(item, 'calm')
   const first = await screenTry(item, false)
+  if (/não mostrou o Pix em 2 min/.test(first)) { showAcct[key] = Date.now(); await chrome.storage.local.set({ showAcct }) }
   if (!HIDDEN_FAIL.test(first)) return first
   const second = await screenTry(item, true)
   return `${second} (escondido não deu: ${first.slice(item.client_name.length + 2, item.client_name.length + 80)})`
@@ -337,7 +344,8 @@ async function screenJob(item) {
 /** Uma tentativa: abre a conta (janela minimizada ou à frente) e espera o screen.js dizer o que houve. Até 2 min (o normal é ~20 s). */
 async function screenTry(item, visible) {
   const win = await chrome.windows.create(
-    visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
+    visible === 'calm' ? { url: DETAILS(item.account_id), focused: false, type: 'normal', width: 1100, height: 800 }
+      : visible ? { url: DETAILS(item.account_id), focused: true, type: 'normal', width: 1280, height: 900 } : { url: DETAILS(item.account_id), focused: false, state: 'minimized' },
   )
   const tab = win.tabs[0]
   const lookOnly = false

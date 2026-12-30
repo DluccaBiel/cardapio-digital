@@ -97,7 +97,7 @@ try {
   while (captured.length < 3 && Date.now() - t0 < 60000) await wait(500)
   log(captured.length === 3 && new Set(captured.map((c) => c.account_id)).size === 3, `as 3 contas guardadas pela tela (${captured.length})`)
   log(/Cliente D:/.test(r1) && !/não devolveu código nem tela/.test(r1), 'conta sem código não para: segue a tela sozinha')
-  log(maxParallel >= 2, `telas em paralelo (até ${maxParallel} ao mesmo tempo)`)
+  log(maxParallel === 1, `uma conta por vez (no máx. ${maxParallel} tela aberta)`)
   const routes = await sw.evaluate(async () => (await chrome.storage.local.get('routes')).routes || {})
   log(typeof routes[D] === 'number' && typeof routes[D2] === 'number', 'lembra que essas contas geram pela tela')
 

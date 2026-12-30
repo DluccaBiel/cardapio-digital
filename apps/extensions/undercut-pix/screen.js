@@ -114,10 +114,12 @@
   const next = byText(dlg, /^Avançar$/i)
   if (next.length !== 1) return done('não achei um único "Avançar". Nada foi gerado.')
   let third = null, seen = false
+  const names = [] // nomes dos pedidos da Meta depois do "Avançar" (só nomes, para diagnóstico)
   window.addEventListener('message', (e) => {
     if (e.source !== window || e.data?.source !== 'uc-pix-hook') return
     if (e.data.third) third = e.data.third
     if (e.data.seen) seen = e.data.seen
+    if (e.data.name && names.length < 12 && !names.includes(e.data.name)) names.push(e.data.name)
   })
   // Depois do "Avançar" a Meta pode criar o Pix: o background espera mais e não repete logo.
   await chrome.runtime.sendMessage({ type: 'screenStep', step: 'avancou' }).catch(() => undefined)
@@ -142,7 +144,12 @@
     if (!open) await wait(700)
   }
   window.postMessage({ source: 'uc-pix-popup', on: false }, location.origin)
-  if (!open) return done('a Meta não mostrou o Pix em 2 min depois do "Avançar". Pode ter gerado um Pix: gero um novo na próxima rodada (3 min).')
+  if (!open) {
+    // Diagnóstico curto (sem códigos nem números longos): o que a janela mostra e o que a Meta respondeu.
+    const box = dialog()
+    const tela = (box ? box.innerText : document.body.innerText.slice(-400)).replace(/\s+/g, ' ').replace(/\d{5,}/g, '…').replace(/000201\S*/g, '[código]').trim().slice(0, 110)
+    return done(`a Meta não mostrou o Pix em 2 min depois do "Avançar". Pode ter gerado um Pix: gero um novo na próxima rodada (3 min). [tela: "${tela || 'vazia'}"; Meta: ${names.join(', ') || 'nenhuma resposta'}]`)
+  }
   if (open.child) return done('a Meta abriu a segunda tela do Pix: lendo o código nela…')
   if (open.code && !seen) {
     if (open.code.length > 1) return done('a tela mostrou mais de um código Pix. Pode ter gerado um Pix: copie e use "Colar um Pix" no Undercut.')

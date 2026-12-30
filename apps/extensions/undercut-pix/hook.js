@@ -146,6 +146,8 @@
     const req = method.toUpperCase() === 'POST' && u.pathname === '/api/graphql/' ? parseBody(body) : null
     if (req && typeof req === 'object' && req.fb_dtsg) for (const [k, v] of Object.entries(req)) if (!SESSION_SKIP.test(k) && typeof v === 'string') session[k] = v
     const res = text ? parseRes(text) : null
+    // Diagnóstico: durante a geração, avisa só o NOME de cada pedido GraphQL (nada de conteúdo).
+    if (popupMode && req && typeof req === 'object' && req.fb_api_req_friendly_name) window.postMessage({ source: 'uc-pix-hook', name: String(req.fb_api_req_friendly_name).slice(0, 60) }, location.origin)
     if (req && PIX_MUTATION.test(String(req.fb_api_req_friendly_name || ''))) {
       learnTemplate(req, res)
       const st = res?.data?.billing_add_funds?.paymentStep

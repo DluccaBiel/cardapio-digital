@@ -85,6 +85,14 @@ Depois de cada rodada automática, a extensão manda ao Undercut (`POST /api/v1/
 - Pix pendente cujo código JÁ foi enviado num abastecimento anterior (o cliente ainda não pagou aquele, então a Meta continua mostrando): o Undercut recusa repetir o código. Antes a extensão insistia nele a cada 15 min; agora marca esse link (7 dias), avisa na tela e, em 30 s, lê outro pendente do mesmo valor ou gera um Pix novo.
 - O aviso da tela do Pix não é mais apagado pelo "lendo o código dele…" da mesma rodada.
 
+## v0.19.0 (30/12/2026) — uma conta por vez
+
+- Gera o Pix de UMA conta por vez (antes eram 3 janelas da Meta juntas: pesava o PC e a Meta deixava de mostrar o Pix).
+- Conta em que a janela escondida chegou ao "Avançar" e a Meta não mostrou o Pix: nas próximas 24 h abre numa janela
+  normal, sem roubar o foco (o Chrome desacelera páginas minimizadas). A 2ª tela dessa conta também abre assim.
+- Falha "não mostrou o Pix" agora diz o que a janela mostrava e o NOME dos pedidos que a Meta respondeu
+  (sem códigos nem números longos), para diagnosticar sem adivinhar.
+
 ## v0.18.0 (17/12/2026) — sempre um Pix NOVO
 
 - Nunca lê nem reaproveita Pix pendentes antigos (o cliente pode não ter pago): toda tentativa cria um Pix novo pela tela.
