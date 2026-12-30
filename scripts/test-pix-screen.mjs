@@ -181,8 +181,12 @@ try {
   const r10 = await tick()
   const s10 = await sw.evaluate(() => chrome.storage.local.get(['retryAt', 'maybe']))
   log(created.length === k0 + 1 && /gero um novo/.test(r10) && s10.retryAt.k - Date.now() <= 3 * 60_000 + 5000 && !Object.keys(s10.maybe || {}).length, `nada na tela: tenta gerar outro em 3 min — ${r10.split('\n').pop()}`)
+  const s10b = await sw.evaluate(() => chrome.storage.local.get('showAcct'))
+  log(/\[tela: "/.test(r10) && /Meta: /.test(r10) && s10b.showAcct && s10b.showAcct['' + D + ''], `diagnóstico na falha e próxima vez em janela normal — ${(r10.match(/\[tela.*$/) || [''])[0].slice(0, 120)}`)
   await reset(); mode = 'inline'
+  const wstate = sw.evaluate(() => new Promise((ok) => { const f = (w) => { chrome.windows.onCreated.removeListener(f); ok(w.state + '/' + w.focused) }; chrome.windows.onCreated.addListener(f) }))
   const r11 = await tick(); await waitCap(c0 + 1, 30000)
+  log(/^normal\/false$/.test(await wstate), 'conta que travou escondida abre numa janela normal, sem roubar o foco')
   log(created.length === k0 + 2 && captured.length === c0 + 1 && captured[c0].code === pix('I110'), `próxima rodada gera um Pix novo e guarda — ${r11.split('\n').pop()}`)
 } catch (e) {
   log(false, `interrompido: ${String(e?.message ?? e).slice(0, 300)}`)
